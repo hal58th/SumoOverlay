@@ -122,6 +122,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                 "height": 1080,
             },
         },
+        "layout_box": None,
         "name_boxes": {
             "left": {"x": 298, "y": 38, "width": 250, "height": 49},
             "right": {"x": 653, "y": 38, "width": 250, "height": 49},
@@ -518,6 +519,17 @@ def validate_settings(raw: Any) -> dict[str, Any]:
         raw_scoresheet, "ocr.capture_regions.scoresheet"
     )
     ocr["capture_regions"] = {"scoresheet": capture_region}
+    layout_box = ocr.get("layout_box")
+    if layout_box is not None:
+        layout_box = _validate_bounds(layout_box, "ocr.layout_box")
+        if (
+            layout_box["x"] + layout_box["width"] > capture_region["width"]
+            or layout_box["y"] + layout_box["height"] > capture_region["height"]
+        ):
+            raise SettingsError(
+                "ocr.layout_box must fit inside ocr.capture_regions.scoresheet"
+            )
+    ocr["layout_box"] = layout_box
     if not isinstance(ocr["enabled"], bool):
         raise SettingsError("ocr.enabled must be true or false")
     if (

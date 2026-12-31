@@ -188,6 +188,12 @@
           <div class="ocr-crop-text" id="ocr-right-text"></div>
           <div class="ocr-crop-conf" id="ocr-right-conf"></div>
         </div>
+        <div class="ocr-crop-panel">
+          <label>Wide-layout check crop</label>
+          <img id="ocr-layout-img" src="" alt="Wide-layout check crop" width="250" height="50">
+          <div class="ocr-crop-text" id="ocr-layout-text"></div>
+          <div class="ocr-crop-conf" id="ocr-layout-conf"></div>
+        </div>
       </div>
     </section>
     <nav class="links">
@@ -369,6 +375,12 @@
             status.textContent = "OCR is disabled in config.yaml.";
           } else if (payload.mode !== "automated") {
             status.textContent = "OCR is paused in manual mode.";
+          } else if (!payload.layoutCalibrated) {
+            status.textContent =
+              "OCR matching is paused. Calibrate the wide-scoreboard layout check.";
+          } else if (payload.state === "layout-not-detected") {
+            status.textContent =
+              "Wide scoreboard layout not detected; this frame was ignored.";
           } else if (payload.state === "low-confidence") {
             const leftConfidence = Math.round(payload.leftConfidence * 100);
             const rightConfidence = Math.round(payload.rightConfidence * 100);
@@ -414,12 +426,18 @@
           if (data.right) {
             document.getElementById("ocr-right-img").src = "data:image/png;base64," + data.right;
           }
+          if (data.layout) {
+            document.getElementById("ocr-layout-img").src = "data:image/png;base64," + data.layout;
+          }
           document.getElementById("ocr-left-text").textContent = data.leftText || "";
           document.getElementById("ocr-right-text").textContent = data.rightText || "";
+          document.getElementById("ocr-layout-text").textContent = data.layoutText || "";
           document.getElementById("ocr-left-conf").textContent =
             data.leftConfidence != null ? `${Math.round(data.leftConfidence * 100)}% confidence` : "";
           document.getElementById("ocr-right-conf").textContent =
             data.rightConfidence != null ? `${Math.round(data.rightConfidence * 100)}% confidence` : "";
+          document.getElementById("ocr-layout-conf").textContent =
+            data.layoutConfidence != null ? `${Math.round(data.layoutConfidence * 100)}% confidence` : "";
         })
         .catch(error => {
           document.getElementById("ocr-status").textContent =

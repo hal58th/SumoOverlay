@@ -77,32 +77,39 @@ For the pre-match overlay, use the separate **Salaried divisions** and **Unsalar
 
 ### Calibrate OCR
 
-The scanner captures one rectangle of the monitor (`ocr.capture_regions.scoresheet`), then crops the left and right wrestler names from that captured image before running OCR. The app provides two interactive tools to set up and fine-tune these boxes without manual pixel math:
+The scanner captures one rectangle of the monitor (`ocr.capture_regions.scoresheet`), then crops the left and right wrestler names and a layout-check region from that image. OCR only considers a match when readable text is present in the calibrated layout region; this distinguishes the wide live scoreboard from the compact replay graphic without depending on the banner wording.
+
+See the [wide-layout calibration example](ocr_guide_layout_check.png) for an annotated guide showing two accepted wide layouts and the compact replay layout to reject.
 
 #### 1. Interactive Calibration Tool (`/calibrate`)
 
 Open <http://127.0.0.1:5000/calibrate> in your browser (or click **Calibrate OCR Tool** in the OCR Preview on the Control page):
 
 1. **Take screenshot**: Freezes a full-screen snapshot of the selected OCR monitor and displays it on the canvas.
-2. **Draw name boxes**:
+2. **Draw name boxes and the layout check**:
    - Choose **Draw Left Name** and click-drag a green box over the left wrestler's ring name.
    - Choose **Draw Right Name** and click-drag a blue box over the right wrestler's ring name.
    - Aim for the large Japanese ring name only; avoid the small pronunciation line above or neighboring scoreboard graphics.
+   - Choose **Draw Layout Check** and click-drag an orange box around readable text that appears in the wide scoreboard but not the compact replay graphic. The text may vary between broadcasts; use the wide graphic's right-side banner or another stable text area at that position.
 
-3. **Automatic capture envelope**: The purple **Capture Region** box automatically wraps around both drawn name boxes. If you wish to frame the broadcast scoreboard banner manually, select **Draw Capture Region** and drag the purple box.
-4. **Test OCR**: Click **Test OCR** to display the left and right crops produced by the current boxes on the screenshot frame, along with recognized text and confidence scores.
-5. **Save to config**: Click **Save to config** to write the new `scoresheet` and relative `name_boxes` coordinates directly to `config.yaml` (or your active override file). The live configuration watcher applies the changes immediately.
+3. **Automatic capture envelope**: The purple **Capture Region** box automatically wraps around all three boxes. If desired, select **Draw Capture Region** to adjust it manually.
+4. **Test OCR**: Click **Test OCR** and check that the layout crop returns text on the wide scoreboard. The left/right name crops should show the ring names and confidence scores.
+5. **Save to config**: Click **Save to config** to write the `scoresheet`, `layout_box`, and `name_boxes` coordinates directly to `config.yaml` (or your active override file). The live configuration watcher applies the changes immediately.
 
 #### 2. OCR Preview (`/control`)
 
 When match control is set to **Automated** and `ocr.enabled` is `true`, the Control page displays an **OCR Preview** section:
 
-- Click **Refresh Preview** to display the current left and right name crops, recognized text, and confidence.
+- Click **Refresh Preview** to display the current name and layout-check crops, recognized text, and confidence.
 - Click **Calibrate OCR Tool** to open the screenshot-based calibration page, where you can draw boxes and preview the crops before saving.
+
+Automatic matching remains paused until a layout-check region is calibrated. After calibration, text must be detected in that region before either uniquely recognized wrestler name can select a bout. The marker is positional: no specific Japanese banner phrase is required.
 
 OCR waits for the configured number of consecutive reads before acting. Either wrestler's recognized name may be enough: recognized names are resolved through the API's Japanese-name dictionary, then the scanner selects a bout only if that name (or both names together) uniquely identifies one bout in the loaded basho, day, and division schedule. A single name that appears in more than one scheduled bout remains ambiguous and will not trigger a guess.
 
-Japanese OCR can confuse similar-looking or uncommon kanji. If the Control page says the recognized names are not in the schedule, inspect the displayed OCR text and recalibrate the name boxes or improve the captured video size/clarity. Do not lower the confidence threshold just to force a match: the app only changes bouts after exact API dictionary resolution and a unique schedule match.
+OCR cannot be made 100% accurate for every broadcast: small, blurred, or partially obscured text and similar-looking kanji can still be misread. If the Control page shows only part of a name or an empty name, inspect the recognized text and crop preview, then recalibrate the name boxes or improve the captured video size and clarity. Do not lower the confidence threshold just to force a match; the app only selects bouts after exact API dictionary resolution and a unique schedule match.
+
+If OCR finds no current-day bout, it checks the immediately following day. When five different bouts uniquely match that next day's schedule, the app automatically advances the configured day by exactly one and saves the change. Repeated reads of the same bout do not count as additional evidence. It will not auto-advance again from that correction.
 
 ## OBS Studio
 
@@ -167,6 +174,7 @@ Open `config.yaml` in a text editor and change the values you need. Keep the ind
 | `ocr.minimum_confidence` | Minimum EasyOCR confidence from `0` through `1` for each name. |
 | `ocr.capture_regions.scoresheet` | Rectangle around the sumo broadcast scoreboard, in pixels relative to the selected monitor. |
 | `ocr.name_boxes.left`, `ocr.name_boxes.right` | Name rectangles in pixels relative to the top-left of `ocr.capture_regions.scoresheet`. |
+| `ocr.layout_box` | Calibrated rectangle in the wide scoreboard's banner or other text area, relative to `ocr.capture_regions.scoresheet`. OCR matching stays paused until this box is configured and readable text is detected there. |
 
 Each of `overlay.control`, `overlay.scoreboard`, `overlay.prematch`, `overlay.prematchv2`, `overlay.slimhalf`, `overlay.slimfull`, and `overlay.upcomingmatches` has its own `font_family` and `colors` settings. `font_family` is a CSS font-family list (for example, `"Arial, sans-serif"`). The `colors` object accepts hex colors for `text` (general text), `muted` (ranks and supporting details), `accent` (division labels and bout metadata), `current_score` (wrestlers' current records), `result` (announced bout results and errors), and `background` (background color). Scoreboard and slim scoreboard `colors` and `font_sizes` additionally accept `stable_name` for wrestlers' stable names. The slim scoreboard `colors` and `font_sizes` objects also accept `upcoming_matches` for the “On Deck” label and upcoming wrestler names. All overlay sections accept `font_sizes` in pixels for their text groups. On the Control page, smaller labels retain their proportions to the main `text` and `muted` sizes. `accent` and `current_score` have independent sizes and colors; smaller labels retain their proportions relative to the main text in that color group. For example:
 

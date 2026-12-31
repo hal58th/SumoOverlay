@@ -215,6 +215,48 @@ def test_schedule_matches_ocr_names_to_the_unique_bout_in_either_orientation():
     assert schedule.find_bout_index_by_kanji("知らない", "") is None
 
 
+def test_schedule_identifies_unique_bouts_on_the_next_day_without_reloading_history():
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def fetch_torikumi(self, basho_id, division, day):
+            self.calls.append(day)
+            if day == 1:
+                return [{**match(1, 4, 5), "division": division}]
+            return [
+                {**match(1, 1, 2), "division": division},
+                {**match(2, 3, 4), "division": division},
+                {**match(3, 5, 6), "division": division},
+                {**match(4, 5, 7), "division": division},
+            ]
+
+        def fetch_rikishi(self, rikishi_id):
+            return {
+                "shikonaJp": {
+                    1: "大喜翔",
+                    2: "栃幸大",
+                    3: "藤天晴",
+                    4: "夢道鵬",
+                    5: "宇良丸",
+                    6: "王鵬",
+                    7: "豊昇龍",
+                }[rikishi_id],
+                "shikonaEn": f"Rikishi{rikishi_id}",
+            }
+
+    client = FakeClient()
+    schedule = BashoSchedule(client, "202505", "Makuuchi", 1)
+
+    assert schedule.find_bout_on_next_day_by_kanji("大喜翔", "栃幸大") == (
+        "Makuuchi",
+        1,
+    )
+    assert schedule.find_bout_on_next_day_by_kanji("宇良丸", "") is None
+    assert schedule.find_bout_on_next_day_by_kanji("知らない", "") is None
+    assert client.calls == [1, 2]
+
+
 def test_schedule_matches_lower_division_ocr_names_with_parenthetical_readings():
     class FakeClient:
         def fetch_torikumi(self, basho_id, division, day):

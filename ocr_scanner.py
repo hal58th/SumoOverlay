@@ -153,6 +153,12 @@ class OCRScanner:
             error=None,
             matchedBout=matched_bout,
             lastAction=(
+                f"Automatically advanced to day {state['settings']['day']} after "
+                "confirming five distinct next-day bouts; "
+                if state.get("_ocrDayAutoCorrected")
+                else ""
+            )
+            + (
                 f"Matched {pair[0] or pair[1]} to {matched_bout['division']} "
                 f"bout {matched_bout['matchNo']}."
             ),
@@ -221,6 +227,42 @@ class OCRScanner:
 
         return detected[0], detected[1]
 
+    def read_layout_crop_from_frame(
+        self,
+        frame: Any,
+        capture_region: dict[str, int],
+        layout_box: dict[str, int],
+        frame_is_full_monitor: bool = True,
+    ) -> tuple[str, float, bytes]:
+        """OCR the calibrated layout-check crop from an existing image frame."""
+        try:
+            import mss.tools
+        except ImportError as error:
+            raise RuntimeError(
+                'Screen-capture packages are missing. Install them with: '
+                r'.\.venv\Scripts\python.exe -m pip install -e ".[ocr]"'
+            ) from error
+
+        if frame_is_full_monitor:
+            cap_x = capture_region["x"]
+            cap_y = capture_region["y"]
+            sub_frame = frame[
+                cap_y : cap_y + capture_region["height"],
+                cap_x : cap_x + capture_region["width"],
+            ]
+        else:
+            sub_frame = frame
+        if sub_frame.size == 0:
+            raise RuntimeError("Capture region produced an empty image frame.")
+
+        crop = self._crop_box(sub_frame, layout_box, "layout")
+        text, confidence = self._best_reading(self._read_box(crop))
+        try:
+            png_bytes = mss.tools.to_png(crop.tobytes(), (crop.shape[1], crop.shape[0]))
+        except Exception:
+            png_bytes = b""
+        return text, confidence, png_bytes or b""
+
     def capture_and_read_with_boxes(
         self,
         monitor_number: int,
@@ -235,13 +277,27 @@ class OCRScanner:
         )
         return (left[0], left[1]), (right[0], right[1])
 
+    def capture_layout_with_box(
+        self,
+        monitor_number: int,
+        capture_region: dict[str, int],
+        layout_box: dict[str, int],
+    ) -> tuple[str, float]:
+        """Capture and OCR a layout-check box using explicit coordinates."""
+        frame = self._capture_frame(monitor_number, capture_region)
+        text, confidence, _ = self.read_layout_crop_from_frame(
+            frame, capture_region, layout_box, frame_is_full_monitor=False
+        )
+        return text, confidence
+
     def capture_crops(
         self, settings: dict[str, Any]
     ) -> tuple[
         tuple[str, float, bytes],
         tuple[str, float, bytes],
+        tuple[str, float, bytes],
     ]:
-        """Capture the two name box crops and return (text, confidence, png_bytes) each."""
+        """Capture name and layout-check crops, returning text, confidence, and PNG."""
         ocr_settings = settings["ocr"]
         frame = self._capture_frame(
             monitor_number=ocr_settings["monitor"],
@@ -252,11 +308,22 @@ class OCRScanner:
             (*self._best_reading(readings), self._encode_png(crop))
             for crop, readings in zip(crops, all_readings)
         ]
-        return detected[0], detected[1]
+        layout_box = ocr_settings.get("layout_box")
+        layout = (
+            self.read_layout_crop_from_frame(
+                frame,
+                ocr_settings["capture_regions"]["scoresheet"],
+                layout_box,
+                frame_is_full_monitor=False,
+            )
+            if layout_box is not None
+            else ("", 0.0, b"")
+        )
+        return detected[0], detected[1], layout
 
     def _capture_and_read(
         self, settings: dict[str, Any]
-    ) -> tuple[tuple[str, float], tuple[str, float]]:
+    ) -> tuple[tuple[str, float], tuple[str, float], tuple[str, float]]:
         ocr_settings = settings["ocr"]
         frame = self._capture_frame(
             monitor_number=ocr_settings["monitor"],
@@ -264,7 +331,15 @@ class OCRScanner:
         )
         _, all_readings = self._read_name_boxes(frame, ocr_settings["name_boxes"])
         detected = [self._best_reading(readings) for readings in all_readings]
-        return detected[0], detected[1]
+        layout_box = ocr_settings.get("layout_box")
+        layout = (
+            self._best_reading(
+                self._read_box(self._crop_box(frame, layout_box, "layout"))
+            )
+            if layout_box is not None
+            else ("", 0.0)
+        )
+        return detected[0], detected[1], layout
 
     def _capture_frame(
         self, monitor_number: int, capture_region: dict[str, int]
@@ -320,29 +395,37 @@ class OCRScanner:
         Returns the two crops and the OCR readings for each side, so callers
         only need to pick a winner and decide how to encode the crops.
         """
-        reader = self._load_reader()
         crops: list[Any] = []
         all_readings: list[list[tuple[str, float]]] = []
         for side in ("left", "right"):
-            box = name_boxes[side]
-            left = box["x"]
-            top = box["y"]
-            crop = frame[top : top + box["height"], left : left + box["width"]]
-            if crop.size == 0:
-                raise RuntimeError(
-                    f"OCR {side} name box produced an empty image crop. "
-                    f"Ensure {side} box ({left},{top} {box['width']}x{box['height']}) "
-                    f"fits inside capture region ({frame.shape[1]}x{frame.shape[0]})."
-                )
-            results = reader.readtext(crop, detail=1, paragraph=False)
-            all_readings.append(
-                [
-                    (self.normalize_text(text), float(confidence))
-                    for _, text, confidence in results
-                ]
-            )
+            crop = self._crop_box(frame, name_boxes[side], side)
+            all_readings.append(self._read_box(crop))
             crops.append(crop)
         return crops, all_readings
+
+    @staticmethod
+    def _crop_box(
+        frame: Any, box: dict[str, int], label: str
+    ) -> Any:
+        left = box["x"]
+        top = box["y"]
+        crop = frame[top : top + box["height"], left : left + box["width"]]
+        if crop.size == 0:
+            raise RuntimeError(
+                f"OCR {label} box produced an empty image crop. "
+                f"Ensure the box ({left},{top} {box['width']}x{box['height']}) "
+                f"fits inside capture region ({frame.shape[1]}x{frame.shape[0]})."
+            )
+        return crop
+
+    def _read_box(self, crop: Any) -> list[tuple[str, float]]:
+        reader = self._load_reader()
+        return [
+            (self.normalize_text(text), float(confidence))
+            for _, text, confidence in reader.readtext(
+                crop, detail=1, paragraph=False
+            )
+        ]
 
     @staticmethod
     def _best_reading(readings: list[tuple[str, float]]) -> tuple[str, float]:
@@ -386,7 +469,50 @@ class OCRScanner:
                     self._stop.wait(min(1, ocr_settings["interval_seconds"]))
                     continue
 
-                left, right = self._capture_and_read(settings)
+                if ocr_settings.get("layout_box") is None:
+                    self._candidate = None
+                    self._candidate_count = 0
+                    self._last_emitted = None
+                    self._set_status(
+                        state="layout-not-calibrated",
+                        left="",
+                        right="",
+                        leftConfidence=None,
+                        rightConfidence=None,
+                        error=None,
+                        matchedBout=None,
+                        lastAction=(
+                            "OCR matching is paused until the wide-scoreboard "
+                            "layout check is calibrated."
+                        ),
+                    )
+                    self._stop.wait(ocr_settings["interval_seconds"])
+                    continue
+
+                left, right, layout = self._capture_and_read(settings)
+                if (
+                    not layout[0]
+                    or layout[1] < ocr_settings["minimum_confidence"]
+                ):
+                    self._candidate = None
+                    self._candidate_count = 0
+                    self._last_emitted = None
+                    self._set_status(
+                        state="layout-not-detected",
+                        left=left[0],
+                        right=right[0],
+                        leftConfidence=left[1],
+                        rightConfidence=right[1],
+                        error=None,
+                        matchedBout=None,
+                        lastAction=(
+                            "The calibrated wide-scoreboard layout was not detected; "
+                            "this frame was ignored."
+                        ),
+                    )
+                    self._stop.wait(ocr_settings["interval_seconds"])
+                    continue
+
                 if (
                     left[1] < ocr_settings["minimum_confidence"]
                     and right[1] < ocr_settings["minimum_confidence"]

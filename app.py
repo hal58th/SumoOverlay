@@ -106,6 +106,9 @@ def create_app(
     watcher: SettingsWatcher | None = None
     result_lock = RLock()
     announced_winner: str | None = None
+    next_day_lock = RLock()
+    next_day_match_evidence: set[tuple[str, int]] = set()
+    auto_day_correction_target: tuple[str, int, int] | None = None
 
     def public_state(include_head_to_head: bool = False) -> dict[str, Any]:
         with settings_lock:
@@ -172,12 +175,21 @@ def create_app(
             socketio.emit("pre_match_update", pre_match_state)
 
     def reload_settings(new_settings: dict[str, Any]) -> None:
-        nonlocal active_settings
+        nonlocal active_settings, auto_day_correction_target
         validate_overlay_templates(new_settings)
         with settings_lock:
             previous = active_settings
 
         changed_data = any(previous[key] != new_settings[key] for key in DATA_SETTINGS)
+        if changed_data:
+            with next_day_lock:
+                next_day_match_evidence.clear()
+                if auto_day_correction_target != (
+                    new_settings["basho_id"],
+                    new_settings["division"],
+                    new_settings["day"],
+                ):
+                    auto_day_correction_target = None
         update_pre_match = (
             changed_data
             or any(
@@ -198,18 +210,88 @@ def create_app(
             controller.replace_schedule(replacement, reset_index=True)
             ocr_scanner.reset_detection()
             clear_announced_winner()
+        elif previous["ocr"].get("layout_box") != new_settings["ocr"].get("layout_box"):
+            ocr_scanner.reset_detection()
 
         with settings_lock:
             active_settings = copy.deepcopy(new_settings)
         app.extensions["sumo_schedule"] = controller.schedule
         broadcast_state(update_pre_match)
 
+    def try_auto_advance_day(left_name: str, right_name: str) -> bool:
+        nonlocal auto_day_correction_target
+        if watcher is None:
+            return False
+
+        current = current_settings()
+        if (
+            current["control"]["mode"] != "automated"
+            or current["day"] >= 15
+        ):
+            return False
+        current_key = (
+            current["basho_id"],
+            current["division"],
+            current["day"],
+        )
+        with next_day_lock:
+            if auto_day_correction_target == current_key:
+                return False
+
+            find_bout = getattr(
+                controller.schedule, "find_bout_on_next_day_by_kanji", None
+            )
+            next_day_bout = (
+                find_bout(left_name, right_name) if callable(find_bout) else None
+            )
+            if next_day_bout is None:
+                return False
+            next_day_match_evidence.add(next_day_bout)
+            if len(next_day_match_evidence) < 5:
+                return False
+
+            corrected_settings = copy.deepcopy(current)
+            corrected_settings["day"] += 1
+            correction_target = (
+                corrected_settings["basho_id"],
+                corrected_settings["division"],
+                corrected_settings["day"],
+            )
+            auto_day_correction_target = correction_target
+
+        try:
+            watcher.write(corrected_settings)
+        except (SettingsError, SumoApiError, OSError, ValueError):
+            with next_day_lock:
+                if auto_day_correction_target == correction_target:
+                    auto_day_correction_target = None
+            raise
+        app.logger.info(
+            "Automatically advanced the OCR schedule from day %s to day %s "
+            "after recognizing five distinct bouts on the next day",
+            current["day"],
+            corrected_settings["day"],
+        )
+        return True
+
     def handle_ocr_match(left_name: str, right_name: str) -> dict[str, Any] | None:
         previous_index = controller.state()["index"]
         selected = controller.select_bout_by_kanji(left_name, right_name)
+        auto_advanced = False
         if selected is None:
-            return None
-        changed = controller.state()["index"] != previous_index
+            if not try_auto_advance_day(left_name, right_name):
+                return None
+            selected = controller.select_bout_by_kanji(left_name, right_name)
+            if selected is None:
+                raise SumoApiError(
+                    "The recognized next-day bout could not be selected after "
+                    "the schedule advanced."
+                )
+            auto_advanced = True
+        else:
+            with next_day_lock:
+                next_day_match_evidence.clear()
+        changed = auto_advanced or controller.state()["index"] != previous_index
         if changed:
             clear_announced_winner()
         pre_match_state = None
@@ -224,6 +306,8 @@ def create_app(
             socketio.emit("bout_update", state)
         if pre_match_state is not None:
             socketio.emit("pre_match_update", pre_match_state)
+        if auto_advanced:
+            state["_ocrDayAutoCorrected"] = True
         return state
 
     def current_settings() -> dict[str, Any]:
@@ -353,6 +437,7 @@ def create_app(
         settings_snapshot = current_settings()
         status["mode"] = settings_snapshot["control"]["mode"]
         status["enabled"] = settings_snapshot["ocr"]["enabled"]
+        status["layoutCalibrated"] = settings_snapshot["ocr"]["layout_box"] is not None
         return jsonify(status)
 
     @app.get("/api/ocr/screenshot")
@@ -427,10 +512,18 @@ def create_app(
         capture = _parse_box("capture")
         left = _parse_box("left")
         right = _parse_box("right")
+        layout = _parse_box("layout")
         if capture is None or left is None or right is None:
             return jsonify({
                 "error": "Body must contain capture, left, and right objects each "
                          "with x, y, width/w, height/h fields"
+            }), 400
+        if layout is not None and (
+            layout["x"] + layout["width"] > capture["width"]
+            or layout["y"] + layout["height"] > capture["height"]
+        ):
+            return jsonify({
+                "error": "Layout check box must fit inside the capture region"
             }), 400
 
         snap = current_settings()
@@ -438,6 +531,9 @@ def create_app(
         last_frame = ocr_scanner.get_last_screenshot()
         left_img: bytes = b""
         right_img: bytes = b""
+        layout_text = ""
+        layout_conf: float | None = None
+        layout_img: bytes = b""
         try:
             if last_frame is not None:
                 (left_text, left_conf, left_img), (right_text, right_conf, right_img) = (
@@ -448,6 +544,15 @@ def create_app(
                         frame_is_full_monitor=True,
                     )
                 )
+                if layout is not None:
+                    layout_text, layout_conf, layout_img = (
+                        ocr_scanner.read_layout_crop_from_frame(
+                            last_frame,
+                            capture,
+                            layout,
+                            frame_is_full_monitor=True,
+                        )
+                    )
             else:
                 (left_text, left_conf), (right_text, right_conf) = (
                     ocr_scanner.capture_and_read_with_boxes(
@@ -456,6 +561,13 @@ def create_app(
                         {"left": left, "right": right},
                     )
                 )
+                if layout is not None:
+                    layout_text, layout_conf = ocr_scanner.capture_layout_with_box(
+                        monitor_number,
+                        capture,
+                        layout,
+                    )
+                    layout_img = b""
         except RuntimeError as error:
             return jsonify({"error": str(error)}), 400
         except Exception as error:
@@ -469,11 +581,14 @@ def create_app(
             "rightConfidence": right_conf,
             "leftImage": base64.b64encode(left_img).decode() if left_img else "",
             "rightImage": base64.b64encode(right_img).decode() if right_img else "",
+            "layout": layout_text,
+            "layoutConfidence": layout_conf,
+            "layoutImage": base64.b64encode(layout_img).decode() if layout_img else "",
         })
 
     @app.get("/api/ocr/crop-preview")
     def get_ocr_crop_preview() -> Any:
-        """Capture the two name-box crops and return them as base64 PNGs."""
+        """Capture the name and layout-check crops and return them as base64 PNGs."""
         try:
             import mss  # noqa: F401
             import easyocr  # noqa: F401
@@ -485,9 +600,11 @@ def create_app(
 
         snap = current_settings()
         try:
-            (left_text, left_conf, left_img), (right_text, right_conf, right_img) = (
-                ocr_scanner.capture_crops(snap)
-            )
+            (left_text, left_conf, left_img), (right_text, right_conf, right_img), (
+                layout_text,
+                layout_conf,
+                layout_img,
+            ) = ocr_scanner.capture_crops(snap)
         except Exception as error:
             app.logger.error("OCR crop preview failed: %s", error)
             return jsonify({"error": str(error)})
@@ -499,6 +616,9 @@ def create_app(
             "rightText": right_text,
             "leftConfidence": left_conf,
             "rightConfidence": right_conf,
+            "layout": base64.b64encode(layout_img).decode() if layout_img else "",
+            "layoutText": layout_text,
+            "layoutConfidence": layout_conf,
         })
 
     @app.post("/api/ocr/calibration")
@@ -528,10 +648,16 @@ def create_app(
         capture = _parse_box("capture")
         left = _parse_box("left")
         right = _parse_box("right")
+        layout = _parse_box("layout")
         if left is None or right is None:
             return jsonify({
                 "error": "Body must contain left and right objects each "
                          "with x, y, width, height fields"
+            }), 400
+        if layout is None:
+            return jsonify({
+                "error": "Body must contain a layout box to distinguish the wide "
+                         "scoreboard from replay layouts"
             }), 400
 
         with settings_lock:
@@ -540,6 +666,7 @@ def create_app(
             updated_settings["ocr"]["capture_regions"]["scoresheet"] = capture
         updated_settings["ocr"]["name_boxes"]["left"] = left
         updated_settings["ocr"]["name_boxes"]["right"] = right
+        updated_settings["ocr"]["layout_box"] = layout
 
         try:
             validated = watcher.write(updated_settings)

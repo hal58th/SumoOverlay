@@ -80,6 +80,7 @@ def test_scanner_accepts_either_name_when_only_one_side_meets_confidence(
             "stable_readings": 1,
             "minimum_confidence": 0.5,
             "interval_seconds": 0.01,
+            "layout_box": {"x": 0, "y": 0, "width": 20, "height": 20},
         },
     }
 
@@ -92,7 +93,7 @@ def test_scanner_accepts_either_name_when_only_one_side_meets_confidence(
     monkeypatch.setattr(
         scanner,
         "_capture_and_read",
-        lambda current_settings: detections,
+        lambda current_settings: (*detections, ("大相撲", 0.9)),
     )
 
     # _run loops until the stop event is set, so a mismatch must fail the test
@@ -107,6 +108,64 @@ def test_scanner_accepts_either_name_when_only_one_side_meets_confidence(
     assert emitted == [expected]
     assert scanner.status()["state"] == "matched"
     assert scanner.status()["matchedBout"]["index"] == 4
+
+
+def test_scanner_ignores_names_when_the_layout_check_is_not_detected(monkeypatch):
+    settings = {
+        "control": {"mode": "automated"},
+        "ocr": {
+            "enabled": True,
+            "stable_readings": 1,
+            "minimum_confidence": 0.5,
+            "interval_seconds": 0.01,
+            "layout_box": {"x": 0, "y": 0, "width": 20, "height": 20},
+        },
+    }
+    emitted = []
+    scanner = OCRScanner(
+        lambda: settings,
+        lambda left, right: emitted.append((left, right)) or {"index": 0},
+        logging.getLogger("test-ocr-layout"),
+    )
+
+    def read_without_layout(current_settings):
+        scanner._stop.set()
+        return ("大喜翔", 0.9), ("", 0.0), ("", 0.0)
+
+    monkeypatch.setattr(scanner, "_capture_and_read", read_without_layout)
+    runner = Thread(target=scanner._run, name="test-ocr-layout-run", daemon=True)
+    runner.start()
+    runner.join(timeout=5)
+
+    assert not runner.is_alive()
+    assert emitted == []
+    assert scanner.status()["state"] == "layout-not-detected"
+    assert scanner.status()["left"] == "大喜翔"
+
+
+def test_scanner_waits_for_layout_calibration_before_matching(monkeypatch):
+    settings = {
+        "control": {"mode": "automated"},
+        "ocr": {
+            "enabled": True,
+            "stable_readings": 1,
+            "minimum_confidence": 0.5,
+            "interval_seconds": 0.01,
+        },
+    }
+    scanner = OCRScanner(
+        lambda: (scanner._stop.set() or settings),
+        lambda left, right: {"index": 0},
+        logging.getLogger("test-ocr-layout"),
+    )
+
+    def unexpected_read(current_settings):
+        pytest.fail("OCR should not read names before layout calibration")
+
+    monkeypatch.setattr(scanner, "_capture_and_read", unexpected_read)
+    scanner._run()
+
+    assert scanner.status()["state"] == "layout-not-calibrated"
 
 
 def test_scanner_reports_unmatched_names_and_callback_errors(caplog):

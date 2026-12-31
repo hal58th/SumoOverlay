@@ -37,6 +37,7 @@
     #box-left:checked + label.box-btn { border-color: #22c55e; background: #1a3d28; }
     #box-right:checked + label.box-btn { border-color: #3b82f6; background: #1a2c4e; }
     #box-capture:checked + label.box-btn { border-color: #a855f7; background: #3b1f5e; }
+    #box-layout:checked + label.box-btn { border-color: #f59e0b; background: #4a3513; }
     /* Canvas/image area */
     .screenshot-wrapper {
       position: relative; display: inline-block;
@@ -49,13 +50,14 @@
       cursor: crosshair;
     }
     /* Coordinate panels */
-    .coords-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .coords-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
     .coord-box { padding: 10px; border: 1px solid #434a56; border-radius: 8px; min-width: 0; }
     .coord-box h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
     .coord-box .coord-sub { font-size: 11px; color: var(--overlay-muted-color); margin: 0 0 8px; }
     .coord-box.left-box h3 { color: #22c55e; }
     .coord-box.right-box h3 { color: #3b82f6; }
     .coord-box.capture h3 { color: #a855f7; }
+    .coord-box.layout-box h3 { color: #f59e0b; }
     .coord-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .coord-field { display: grid; gap: 3px; font-size: 12px; color: var(--overlay-muted-color); min-width: 0; }
     .coord-field input { width: 100%; min-width: 0; }
@@ -99,7 +101,7 @@
     <nav class="back-link"><a href="/control">← Back to Control</a></nav>
     <h1>OCR Calibration</h1>
     <p style="color:var(--overlay-muted-color);font-size:13px;margin:0 0 12px">
-      Draw boxes directly on the screenshot. Drawing the <strong>Left Name</strong> and <strong>Right Name</strong> boxes automatically encloses them in the capture region. Test OCR runs against this exact screenshot.
+      Draw the two name boxes and a <strong>Layout Check</strong> box over text that appears in the wide scoreboard but not the compact replay graphic. The wording can vary; choose the wide graphic's right-side banner or another readable area unique to that layout. The capture region automatically expands to enclose all boxes.
     </p>
 
     <div class="toolbar">
@@ -109,6 +111,8 @@
         <label class="box-btn" for="box-left">Draw Left Name</label>
         <input type="radio" name="box-type" id="box-right" value="right">
         <label class="box-btn" for="box-right">Draw Right Name</label>
+        <input type="radio" name="box-type" id="box-layout" value="layout">
+        <label class="box-btn" for="box-layout">Draw Layout Check</label>
         <input type="radio" name="box-type" id="box-capture" value="capture">
         <label class="box-btn" for="box-capture">Draw Capture Region</label>
       </span>
@@ -117,6 +121,7 @@
     <div class="legend">
       <div class="legend-item"><div class="legend-swatch" style="background:#22c55e"></div> Left name box</div>
       <div class="legend-item"><div class="legend-swatch" style="background:#3b82f6"></div> Right name box</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#f59e0b"></div> Wide-layout check</div>
       <div class="legend-item"><div class="legend-swatch" style="background:#a855f7"></div> Capture region</div>
     </div>
 
@@ -145,6 +150,16 @@
           <div class="coord-field"><label>Y</label><input id="right-y" type="number" min="0" step="1"></div>
           <div class="coord-field"><label>Width</label><input id="right-w" type="number" min="1" step="1"></div>
           <div class="coord-field"><label>Height</label><input id="right-h" type="number" min="1" step="1"></div>
+        </div>
+      </div>
+      <div class="coord-box layout-box">
+        <h3>Layout Check Box</h3>
+        <p class="coord-sub">Pixels inside capture region; text should appear only in the wide layout</p>
+        <div class="coord-fields">
+          <div class="coord-field"><label>X</label><input id="layout-x" type="number" min="0" step="1"></div>
+          <div class="coord-field"><label>Y</label><input id="layout-y" type="number" min="0" step="1"></div>
+          <div class="coord-field"><label>Width</label><input id="layout-w" type="number" min="1" step="1"></div>
+          <div class="coord-field"><label>Height</label><input id="layout-h" type="number" min="1" step="1"></div>
         </div>
       </div>
       <div class="coord-box capture">
@@ -177,6 +192,12 @@
           <div class="preview-text" id="preview-right-text"></div>
           <div class="preview-confidence" id="preview-right-conf"></div>
         </div>
+        <div class="result-cell">
+          <label for="preview-layout-img">Layout check crop</label>
+          <div class="result-thumb"><img id="preview-layout-img" alt="Wide-layout check crop" style="display:none"></div>
+          <div class="preview-text" id="preview-layout-text"></div>
+          <div class="preview-confidence" id="preview-layout-conf"></div>
+        </div>
       </div>
     </section>
 
@@ -188,16 +209,27 @@
 
   <script>
     // ── State ──────────────────────────────────────────────────────────────────
-    const BOX_COLORS = { capture: "#a855f7", left: "#22c55e", right: "#3b82f6" };
-    const BOX_LABELS = { capture: "Capture", left: "Left", right: "Right" };
+    const BOX_COLORS = {
+      capture: "#a855f7",
+      left: "#22c55e",
+      right: "#3b82f6",
+      layout: "#f59e0b",
+    };
+    const BOX_LABELS = {
+      capture: "Capture",
+      left: "Left",
+      right: "Right",
+      layout: "Layout Check",
+    };
 
     // capture: Monitor coordinates { x, y, width, height }
     // left:    Relative coordinates { x, y, width, height } to capture
-    // right:   Relative coordinates { x, y, width, height } to capture
+    // right/layout: Relative coordinates { x, y, width, height } to capture
     let boxes = {
       capture: null,
       left: null,
       right: null,
+      layout: null,
     };
 
     let previewDrag = null; // While dragging: { type, monBox }
@@ -217,6 +249,7 @@
       capture: { x: "cap-x", y: "cap-y", w: "cap-w", h: "cap-h" },
       left:    { x: "left-x", y: "left-y", w: "left-w", h: "left-h" },
       right:   { x: "right-x", y: "right-y", w: "right-w", h: "right-h" },
+      layout:  { x: "layout-x", y: "layout-y", w: "layout-w", h: "layout-h" },
     };
 
     function getInputVal(id) { return Number(document.getElementById(id).value) || 0; }
@@ -331,6 +364,7 @@
       drawBox("capture", getMonitorBox("capture"));
       drawBox("left", getMonitorBox("left"));
       drawBox("right", getMonitorBox("right"));
+      drawBox("layout", getMonitorBox("layout"));
     }
 
     // ── Drag to draw ──────────────────────────────────────────────────────────
@@ -397,17 +431,26 @@
             height: Math.min(boxes.right.height, drawnMon.height),
           };
         }
+        if (oldCap && boxes.layout) {
+          boxes.layout = {
+            x: Math.max(0, oldCap.x + boxes.layout.x - drawnMon.x),
+            y: Math.max(0, oldCap.y + boxes.layout.y - drawnMon.y),
+            width: Math.min(boxes.layout.width, drawnMon.width),
+            height: Math.min(boxes.layout.height, drawnMon.height),
+          };
+        }
       } else {
-        // dragType is "left" or "right"
+        // Name and layout boxes are stored relative to the capture region.
         const curLeftMon = (dragType === "left") ? drawnMon : getMonitorBox("left");
         const curRightMon = (dragType === "right") ? drawnMon : getMonitorBox("right");
+        const curLayoutMon = (dragType === "layout") ? drawnMon : getMonitorBox("layout");
 
         if (!boxes.capture) {
-          // Auto-envelope to enclose all available name boxes
-          const minX = Math.min(curLeftMon ? curLeftMon.x : Infinity, curRightMon ? curRightMon.x : Infinity);
-          const minY = Math.min(curLeftMon ? curLeftMon.y : Infinity, curRightMon ? curRightMon.y : Infinity);
-          const maxX = Math.max(curLeftMon ? curLeftMon.x + curLeftMon.width : -Infinity, curRightMon ? curRightMon.x + curRightMon.width : -Infinity);
-          const maxY = Math.max(curLeftMon ? curLeftMon.y + curLeftMon.height : -Infinity, curRightMon ? curRightMon.y + curRightMon.height : -Infinity);
+          const allBoxes = [curLeftMon, curRightMon, curLayoutMon].filter(Boolean);
+          const minX = Math.min(...allBoxes.map(box => box.x));
+          const minY = Math.min(...allBoxes.map(box => box.y));
+          const maxX = Math.max(...allBoxes.map(box => box.x + box.width));
+          const maxY = Math.max(...allBoxes.map(box => box.y + box.height));
           boxes.capture = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
         } else {
           // Check if drawnMon spills outside current capture
@@ -430,6 +473,9 @@
             if (curRightMon && dragType !== "right") {
               boxes.right = { x: curRightMon.x - minX, y: curRightMon.y - minY, width: curRightMon.width, height: curRightMon.height };
             }
+            if (curLayoutMon && dragType !== "layout") {
+              boxes.layout = { x: curLayoutMon.x - minX, y: curLayoutMon.y - minY, width: curLayoutMon.width, height: curLayoutMon.height };
+            }
           }
         }
 
@@ -444,6 +490,7 @@
       writeBoxToInputs("capture", boxes.capture);
       writeBoxToInputs("left", boxes.left);
       writeBoxToInputs("right", boxes.right);
+      writeBoxToInputs("layout", boxes.layout);
       redraw();
     }
 
@@ -519,6 +566,8 @@
           if (lb) { boxes.left = lb; writeBoxToInputs("left", lb); }
           const rb = ocr.name_boxes && ocr.name_boxes.right;
           if (rb) { boxes.right = rb; writeBoxToInputs("right", rb); }
+          const layout = ocr.layout_box;
+          if (layout) { boxes.layout = layout; writeBoxToInputs("layout", layout); }
           redraw();
         })
         .catch(() => {});
@@ -535,6 +584,7 @@
       const cap = readBoxFromInputs("capture");
       const left = readBoxFromInputs("left");
       const right = readBoxFromInputs("right");
+      const layout = boxes.layout ? readBoxFromInputs("layout") : null;
       return fetch("/api/ocr/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -542,6 +592,9 @@
           capture: { x: cap.x, y: cap.y, w: cap.width, h: cap.height },
           left:    { x: left.x, y: left.y, w: left.width, h: left.height },
           right:   { x: right.x, y: right.y, w: right.width, h: right.height },
+          layout: layout
+            ? { x: layout.x, y: layout.y, w: layout.width, h: layout.height }
+            : null,
         }),
       }).then(async response => {
         const payload = await response.json();
@@ -563,6 +616,17 @@
             ? `${Math.round(payload[`${side}Confidence`] * 100)}% confidence`
             : "";
       }
+      const layoutImage = document.getElementById("preview-layout-img");
+      layoutImage.style.display = payload.layoutImage ? "block" : "none";
+      if (payload.layoutImage) {
+        layoutImage.src = `data:image/png;base64,${payload.layoutImage}`;
+      }
+      document.getElementById("preview-layout-text").textContent =
+        payload.layout || "No layout region drawn";
+      document.getElementById("preview-layout-conf").textContent =
+        payload.layoutConfidence != null
+          ? `${Math.round(payload.layoutConfidence * 100)}% confidence`
+          : "";
     }
 
     document.getElementById("btn-test").addEventListener("click", event => {
@@ -583,6 +647,7 @@
       const cap   = readBoxFromInputs("capture");
       const left  = readBoxFromInputs("left");
       const right = readBoxFromInputs("right");
+      const layout = boxes.layout ? readBoxFromInputs("layout") : null;
       setStatus("Saving…", "");
       fetch("/api/ocr/calibration", {
         method: "POST",
@@ -591,6 +656,9 @@
           capture: { x: cap.x, y: cap.y, width: cap.width, height: cap.height },
           left:    { x: left.x, y: left.y, width: left.width, height: left.height },
           right:   { x: right.x, y: right.y, width: right.width, height: right.height },
+          layout: layout
+            ? { x: layout.x, y: layout.y, width: layout.width, height: layout.height }
+            : null,
         }),
       })
         .then(async r => {

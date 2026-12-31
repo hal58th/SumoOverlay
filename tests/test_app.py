@@ -1050,6 +1050,16 @@ def test_ocr_settings_validate_monitor_and_name_box_bounds():
     with pytest.raises(SettingsError, match="must fit inside"):
         validate_settings(settings)
 
+    settings = default_settings()
+    settings["ocr"]["layout_box"] = {
+        "x": 1901,
+        "y": 0,
+        "width": 20,
+        "height": 20,
+    }
+    with pytest.raises(SettingsError, match="ocr.layout_box"):
+        validate_settings(settings)
+
 
 def test_ocr_name_boxes_use_pixels_relative_to_capture_region():
     settings = default_settings()
@@ -1876,6 +1886,88 @@ def test_ocr_retriggers_pre_match_for_the_already_selected_bout(tmp_path):
     socket_client.disconnect()
 
 
+def test_ocr_auto_advances_one_day_after_five_distinct_next_day_bouts(tmp_path):
+    class OCRSchedule(FakeSchedule):
+        def __init__(self, bouts, matches, next_day_matches=None):
+            super().__init__(bouts)
+            self.matches = matches
+            self.next_day_matches = next_day_matches or {}
+
+        def find_bout_index_by_kanji(self, left_name, right_name):
+            return self.matches.get((left_name, right_name))
+
+        def find_bout_on_next_day_by_kanji(self, left_name, right_name):
+            return self.next_day_matches.get((left_name, right_name))
+
+    next_day_matches = {
+        ("A", "B"): ("Makuuchi", 1),
+        ("C", "D"): ("Makuuchi", 2),
+        ("E", "F"): ("Makuuchi", 3),
+        ("G", "H"): ("Makuuchi", 4),
+        ("I", "J"): ("Makuuchi", 5),
+    }
+    next_day_bouts = [make_bout(i, i * 2, i * 2 + 1) for i in range(1, 6)]
+    schedule_factory_calls = []
+
+    def schedule_factory(settings):
+        schedule_factory_calls.append(settings["day"])
+        if settings["day"] == 2:
+            return OCRSchedule(
+                next_day_bouts,
+                {
+                    ("A", "B"): 0,
+                    ("C", "D"): 1,
+                    ("E", "F"): 2,
+                    ("G", "H"): 3,
+                    ("I", "J"): 4,
+                },
+            )
+        raise AssertionError("auto-correction must not load a day beyond the next day")
+
+    settings = default_settings()
+    settings["control"]["mode"] = "automated"
+    settings["server"]["watch_interval_seconds"] = 0.1
+    settings_path = tmp_path / "config.yaml"
+    write_config(settings_path, settings)
+    app = create_app(
+        schedule=OCRSchedule(
+            [make_bout(1, 20, 21)],
+            {},
+            next_day_matches,
+        ),
+        schedule_factory=schedule_factory,
+        config_path=settings_path,
+        test_config={"TESTING": True},
+        watch_config=True,
+    )
+    scanner = app.extensions["ocr_scanner"]
+    watcher = app.extensions["settings_watcher"]
+
+    try:
+        scanner.observe("A", "B", stable_readings=1)
+        scanner.observe("A", "B", stable_readings=1)
+        assert app.test_client().get("/api/settings").json["settings"]["day"] == 1
+
+        scanner.observe("C", "D", stable_readings=1)
+        scanner.observe("E", "F", stable_readings=1)
+        scanner.observe("G", "H", stable_readings=1)
+        assert app.test_client().get("/api/settings").json["settings"]["day"] == 1
+
+        scanner.observe("I", "J", stable_readings=1)
+
+        assert app.test_client().get("/api/settings").json["settings"]["day"] == 2
+        assert yaml.safe_load(settings_path.read_text(encoding="utf-8"))["day"] == 2
+        assert app.test_client().get("/api/state").json["index"] == 4
+        assert "five distinct next-day bouts" in scanner.status()["lastAction"]
+        assert schedule_factory_calls == [2]
+
+        scanner.observe("K", "L", stable_readings=1)
+        assert app.test_client().get("/api/settings").json["settings"]["day"] == 2
+        assert schedule_factory_calls == [2]
+    finally:
+        watcher.stop()
+
+
 def test_control_mode_is_persisted_to_yaml_config(tmp_path):
     settings_path = tmp_path / "config.yaml"
     settings = default_settings()
@@ -2262,6 +2354,7 @@ def test_calibrate_page_renders_template(tmp_path):
     assert b"OCR Test From Screenshot" in response.data
     assert b"Left name crop" in response.data
     assert b"Right name crop" in response.data
+    assert b"Layout Check" in response.data
     assert b"Test OCR" in response.data
     assert b"Refresh Preview" not in response.data
     assert b"OCR Test Result (from screenshot)" not in response.data
@@ -2355,6 +2448,7 @@ def test_save_ocr_calibration_endpoint(tmp_path):
                 "capture": {"x": 10, "y": 20, "width": 800, "height": 200},
                 "left": {"x": 5, "y": 5, "width": 100, "height": 50},
                 "right": {"x": 200, "y": 5, "width": 100, "height": 50},
+                "layout": {"x": 500, "y": 20, "width": 200, "height": 60},
             },
         )
         assert response.status_code == 200
@@ -2362,13 +2456,15 @@ def test_save_ocr_calibration_endpoint(tmp_path):
         assert saved_ocr["capture_regions"]["scoresheet"]["x"] == 10
         assert saved_ocr["name_boxes"]["left"]["x"] == 5
         assert saved_ocr["name_boxes"]["right"]["x"] == 200
+        assert saved_ocr["layout_box"]["x"] == 500
 
-        # Without capture (nudge only updates name boxes)
+        # Without capture (nudge only updates boxes within the existing region)
         response2 = client.post(
             "/api/ocr/calibration",
             json={
                 "left": {"x": 15, "y": 10, "width": 120, "height": 60},
                 "right": {"x": 250, "y": 10, "width": 120, "height": 60},
+                "layout": {"x": 520, "y": 20, "width": 180, "height": 60},
             },
         )
         assert response2.status_code == 200
@@ -2376,6 +2472,7 @@ def test_save_ocr_calibration_endpoint(tmp_path):
         assert saved_ocr2["capture_regions"]["scoresheet"]["x"] == 10
         assert saved_ocr2["name_boxes"]["left"]["x"] == 15
         assert saved_ocr2["name_boxes"]["right"]["x"] == 250
+        assert saved_ocr2["layout_box"]["x"] == 520
     finally:
         app.extensions["settings_watcher"].stop()
 
@@ -2389,6 +2486,7 @@ def test_control_page_uses_calibration_tool_for_box_positions():
 
     assert 'href="/calibrate"' in ocr_section
     assert "Calibrate OCR Tool" in ocr_section
+    assert "layout check" in control_html
     preview_actions = ocr_section.split(
         'class="ocr-preview-actions"', maxsplit=1
     )[1].split("</div>", maxsplit=1)[0]
@@ -2440,6 +2538,7 @@ def test_ocr_test_endpoint_uses_buffered_screenshot_and_returns_images():
             "capture": {"x": 10, "y": 10, "width": 80, "height": 80},
             "left": {"x": 0, "y": 0, "width": 30, "height": 30},
             "right": {"x": 40, "y": 0, "width": 30, "height": 30},
+            "layout": {"x": 10, "y": 40, "width": 30, "height": 30},
         },
     )
     assert response.status_code == 200
@@ -2450,6 +2549,9 @@ def test_ocr_test_endpoint_uses_buffered_screenshot_and_returns_images():
     assert data["rightConfidence"] == 0.95
     assert data["leftImage"] != ""
     assert data["rightImage"] != ""
+    assert data["layout"] == "テスト"
+    assert data["layoutConfidence"] == 0.95
+    assert data["layoutImage"] != ""
 
 
 def test_unknown_ocr_capture_region_is_rejected():
