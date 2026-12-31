@@ -418,6 +418,10 @@ class BashoSchedule:
         self._profile_ids = sorted(_participant_ids(self._current_day))
         self._kanji_lookup: dict[str, str] | None = None
         self._kanji_id_lookup: dict[str, int] | None = None
+        self._future_day_lookup_cache: dict[
+            int, tuple[list[dict[str, Any]], dict[str, int]]
+        ] = {}
+        self._future_day_lookup_lock = Lock()
 
     def _fetch_day(self, day: int) -> list[dict[str, Any]]:
         if len(self._divisions) == 1:
@@ -793,3 +797,66 @@ class BashoSchedule:
             if detected_ids & {bout.east.rikishi_id, bout.west.rikishi_id}
         ]
         return matches[0] if len(matches) == 1 else None
+
+    def find_bout_on_next_day_by_kanji(
+        self, left_name: str, right_name: str
+    ) -> tuple[str, int] | None:
+        """Resolve OCR names against the next day's bouts without rebuilding history."""
+        next_day = self.day + 1
+        if next_day > 15:
+            return None
+
+        with self._future_day_lookup_lock:
+            cached = self._future_day_lookup_cache.get(next_day)
+            if cached is None:
+                matches = self._fetch_day(next_day)
+                profile_ids = sorted(_participant_ids(matches))
+                if profile_ids:
+                    with ThreadPoolExecutor(
+                        max_workers=min(8, len(profile_ids))
+                    ) as executor:
+                        profiles = list(
+                            executor.map(self._fetch_rikishi, profile_ids)
+                        )
+                    name_lookup = _build_kanji_lookup(
+                        [
+                            (
+                                _required_text(
+                                    profile.get("shikonaJp"), "Japanese shikona"
+                                ),
+                                rikishi_id,
+                            )
+                            for rikishi_id, profile in zip(
+                                profile_ids, profiles, strict=True
+                            )
+                        ]
+                    )
+                else:
+                    name_lookup = {}
+                cached = (matches, name_lookup)
+                self._future_day_lookup_cache[next_day] = cached
+
+        matches, name_lookup = cached
+        detected_ids = {
+            rikishi_id
+            for name in (left_name, right_name)
+            if name
+            for rikishi_id in (name_lookup.get(name),)
+            if rikishi_id is not None
+        }
+        if not detected_ids:
+            return None
+
+        matching_bouts = [
+            (
+                _required_text(match.get("division"), "division"),
+                _required_int(match.get("matchNo"), "match number"),
+            )
+            for match in matches
+            if detected_ids
+            & {
+                _required_int(match.get("eastId"), "east rikishi ID"),
+                _required_int(match.get("westId"), "west rikishi ID"),
+            }
+        ]
+        return matching_bouts[0] if len(matching_bouts) == 1 else None

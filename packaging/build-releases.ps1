@@ -76,7 +76,7 @@ function Build-Release {
         throw "PyInstaller failed while building $Name."
     }
 
-    Copy-Item -LiteralPath "LICENSE", "ocr_guide_tight_capture.png" `
+    Copy-Item -LiteralPath "LICENSE", "ocr_guide_layout_check.png" `
         -Destination $ReleaseDirectory
     Copy-Item -LiteralPath "custom_templates" -Destination $ReleaseDirectory -Recurse
 
