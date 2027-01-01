@@ -65,6 +65,14 @@ def _match_order_key(match: dict[str, Any], label: str) -> tuple[str, int, int, 
     )
 
 
+def _is_fusen_match(match: dict[str, Any]) -> bool:
+    """Return True when a match was decided by absence / win by default."""
+    kimarite = match.get("kimarite")
+    if not isinstance(kimarite, str):
+        return False
+    return kimarite.strip().lower() in {"fusen", "fusensho", "fusenpai"}
+
+
 @dataclass(frozen=True)
 class BoutRecord:
     wins: int
@@ -866,6 +874,8 @@ class BashoSchedule:
         for match in matches:
             match_key = _match_order_key(match, "head-to-head history")
             if match_key >= target:
+                continue
+            if _is_fusen_match(match):
                 continue
             winner_id = match.get("winnerId")
             if winner_id is not None:

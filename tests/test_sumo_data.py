@@ -733,6 +733,58 @@ def test_head_to_head_history_is_oldest_first_and_excludes_future_matches():
     }
 
 
+def test_head_to_head_excludes_fusen_default_wins():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            return [match(1, 1, 2)]
+
+        def fetch_head_to_head(self, rikishi_id, opponent_id):
+            return [
+                {
+                    "bashoId": "202401",
+                    "day": 2,
+                    "division": "Makuuchi",
+                    "matchNo": 3,
+                    "kimarite": "yorikiri",
+                    "winnerId": 1,
+                },
+                {
+                    "bashoId": "202403",
+                    "day": 5,
+                    "division": "Makuuchi",
+                    "matchNo": 4,
+                    "kimarite": "fusen",
+                    "winnerId": 2,
+                },
+                {
+                    "bashoId": "202405",
+                    "day": 8,
+                    "division": "Makuuchi",
+                    "matchNo": 6,
+                    "kimarite": "Fusen",
+                    "winnerId": 1,
+                },
+                {
+                    "bashoId": "202407",
+                    "day": 10,
+                    "division": "Makuuchi",
+                    "matchNo": 7,
+                    "kimarite": "oshidashi",
+                    "winnerId": 2,
+                },
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 1)
+    stats = schedule.head_to_head(schedule.bouts[0])
+
+    assert stats == {
+        "eastWins": 1,
+        "westWins": 1,
+        "total": 2,
+        "history": ["east", "west"],
+    }
+
+
 def test_head_to_head_fetch_is_cached_per_pair_across_repeated_and_concurrent_reads():
     class FakeClient:
         def __init__(self):
