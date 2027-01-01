@@ -52,6 +52,26 @@ class BoutController:
                     self._index + 1 : self._index + 1 + upcoming_count
                 ]
             ]
+            division_upcoming = getattr(self._schedule, "division_upcoming_matches", None)
+            if callable(division_upcoming):
+                upcoming_state = division_upcoming(bout)
+                payload["upcomingDivision"] = upcoming_state["division"]
+                payload["upcomingDivisionMatches"] = upcoming_state["matches"]
+            else:
+                future_bouts = self._bouts[self._index + 1 :]
+                upcoming_division = future_bouts[0].division if future_bouts else None
+                payload["upcomingDivision"] = upcoming_division
+                payload["upcomingDivisionMatches"] = [
+                    {"east": upcoming.east.name, "west": upcoming.west.name}
+                    for upcoming in future_bouts
+                    if upcoming.division == upcoming_division
+                ][:21]
+            match_history = getattr(self._schedule, "tournament_match_history", None)
+            payload["tournamentMatchHistory"] = (
+                match_history(bout)
+                if callable(match_history)
+                else {"east": [], "west": []}
+            )
             division_bouts = [
                 (index, scheduled_bout)
                 for index, scheduled_bout in enumerate(self._bouts)

@@ -87,6 +87,80 @@ def test_winner_id_zero_on_prior_day_hides_record_on_current_day():
     assert bouts[0].west.record is None
 
 
+def test_tournament_match_history_shows_only_completed_matches_before_bout():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            if day < 15:
+                bouts = [match(1, 1, day + 100, winner_id=1)]
+            else:
+                bouts = [match(1, 1, 115, winner_id=115), match(2, 1, 200)]
+            return [
+                {
+                    **bout,
+                    "bashoId": basho_id,
+                    "day": day,
+                    "division": division,
+                }
+                for bout in bouts
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 15)
+    history = schedule.tournament_match_history(schedule.bouts[1])
+
+    assert len(history["east"]) == 14
+    assert history["east"][0] == {"opponent": "West 115", "result": "loss"}
+    assert history["east"][-1] == {"opponent": "West 102", "result": "win"}
+    assert history["west"] == []
+
+
+def test_tournament_match_history_is_empty_on_day_one():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            return [{
+                **match(1, 1, 2, winner_id=0),
+                "bashoId": basho_id,
+                "day": day,
+                "division": division,
+            }]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 1)
+
+    assert schedule.tournament_match_history(schedule.bouts[0]) == {
+        "east": [],
+        "west": [],
+    }
+
+
+def test_selected_division_schedule_loads_and_caches_the_next_division():
+    class FakeClient:
+        def __init__(self):
+            self.division_calls = []
+
+        def fetch_torikumi(self, basho_id, division, day):
+            self.division_calls.append(division)
+            count = 1 if division == "Juryo" else 25
+            return [
+                {
+                    **match(index, index * 2, index * 2 + 1, winner_id=0),
+                    "bashoId": basho_id,
+                    "day": day,
+                    "division": division,
+                }
+                for index in range(1, count + 1)
+            ]
+
+    client = FakeClient()
+    schedule = BashoSchedule(client, "202505", "Juryo", 1)
+
+    upcoming = schedule.division_upcoming_matches(schedule.bouts[0])
+
+    assert upcoming["division"] == "Makuuchi"
+    assert len(upcoming["matches"]) == 21
+    assert upcoming["matches"][0] == {"east": "East 2", "west": "West 3"}
+    assert schedule.division_upcoming_matches(schedule.bouts[0]) == upcoming
+    assert client.division_calls == ["Juryo", "Makuuchi"]
+
+
 def test_missing_torikumi_key_is_treated_as_empty_division():
     """Divisions not yet published return a payload without a torikumi key."""
     from sumo_data import SumoApiClient, _parse_matches

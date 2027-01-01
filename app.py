@@ -392,6 +392,14 @@ def create_app(
     def upcoming_matches_overlay() -> str:
         return render_template(current_settings()["templates"]["upcomingmatches"])
 
+    @app.get("/matchhistory")
+    def match_history_overlay() -> str:
+        return render_template(current_settings()["templates"]["matchhistory"])
+
+    @app.get("/divisionupcoming")
+    def division_upcoming_overlay() -> str:
+        return render_template(current_settings()["templates"]["divisionupcoming"])
+
     @app.get("/control")
     def control() -> str:
         return render_template("control.html", settings=current_settings())
