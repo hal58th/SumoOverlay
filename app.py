@@ -12,7 +12,14 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Callable
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import (
+    Flask,
+    jsonify,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+)
 from flask_socketio import SocketIO, emit
 from jinja2 import ChoiceLoader, FileSystemLoader
 
@@ -26,6 +33,7 @@ from config import (
 )
 from ocr_scanner import OCRScanner
 from sumo_data import BashoSchedule, SumoApiClient, SumoApiError, DIVISION_NAMES
+from soundboard_rules import select_automatic_sounds
 
 
 def _application_directory() -> Path:
@@ -55,6 +63,7 @@ def create_app(
     override_path = Path(override_config_path) if override_config_path else None
     settings = load_settings(settings_path, override_path)
     custom_templates_path = settings_path.parent / "custom_templates"
+    sound_directory = settings_path.parent / "sounds"
     built_in_templates_path = Path(__file__).parent / "templates"
     app.jinja_loader = ChoiceLoader(
         [FileSystemLoader(custom_templates_path), app.jinja_loader]
@@ -304,6 +313,7 @@ def create_app(
             state = public_state()
         if changed:
             socketio.emit("bout_update", state)
+            queue_automatic_sounds(state)
         if pre_match_state is not None:
             socketio.emit("pre_match_update", pre_match_state)
         if auto_advanced:
@@ -313,6 +323,29 @@ def create_app(
     def current_settings() -> dict[str, Any]:
         with settings_lock:
             return copy.deepcopy(active_settings)
+
+    def queue_automatic_sounds(state: dict[str, Any]) -> None:
+        soundboard = current_settings()["soundboard"]
+        selected = select_automatic_sounds(state, soundboard["triggers"])
+        if not selected:
+            return
+        queued_sounds = []
+        for sound_id, reason in selected:
+            sound = soundboard["sounds"][sound_id]
+            if not (sound_directory / sound["file"]).is_file():
+                error = f"Automatic sound {sound_id!r} is missing {sound['file']!r}"
+                app.logger.error(error)
+                socketio.emit("soundboard_error", {"error": error})
+                continue
+            queued_sounds.append(
+                {"soundId": sound_id, "label": sound["label"], "reason": reason}
+            )
+        if not queued_sounds:
+            return
+        socketio.emit(
+            "soundboard_play",
+            {"sounds": queued_sounds},
+        )
 
     ocr_scanner = OCRScanner(current_settings, handle_ocr_match, app.logger)
     app.extensions["ocr_scanner"] = ocr_scanner
@@ -362,6 +395,30 @@ def create_app(
     @app.get("/control")
     def control() -> str:
         return render_template("control.html", settings=current_settings())
+
+    @app.get("/soundboard")
+    def soundboard() -> str:
+        soundboard_settings = current_settings()["soundboard"]
+        return render_template(
+            "soundboard.html",
+            sounds=[
+                {
+                    "id": sound_id,
+                    "label": sound["label"],
+                    "file": sound["file"],
+                    "available": (sound_directory / sound["file"]).is_file(),
+                }
+                for sound_id, sound in soundboard_settings["sounds"].items()
+            ],
+            automatic_enabled=soundboard_settings["triggers"]["enabled"],
+        )
+
+    @app.get("/soundboard/audio/<sound_id>")
+    def soundboard_audio(sound_id: str) -> Any:
+        sound = current_settings()["soundboard"]["sounds"].get(sound_id)
+        if sound is None:
+            return jsonify({"error": "Sound not found"}), 404
+        return send_from_directory(sound_directory, sound["file"])
 
     @app.get("/calibrate")
     def calibrate() -> str:
@@ -708,6 +765,8 @@ def create_app(
         socketio.emit("bout_update", state)
         if pre_match_state is not None:
             socketio.emit("pre_match_update", pre_match_state)
+        if state["index"] != old_index:
+            queue_automatic_sounds(state)
         return jsonify(state)
 
     @app.post("/api/control/next")
@@ -750,6 +809,8 @@ def create_app(
         socketio.emit("bout_update", state)
         if pre_match_state is not None:
             socketio.emit("pre_match_update", pre_match_state)
+        if state["index"] != old_index:
+            queue_automatic_sounds(state)
         return jsonify(state)
 
     @app.post("/api/control/mode")
@@ -885,6 +946,8 @@ def create_app(
         emit("bout_update", state, broadcast=True)
         if pre_match_state is not None:
             emit("pre_match_update", pre_match_state, broadcast=True)
+        if state["index"] != old_index:
+            queue_automatic_sounds(state)
 
     return app
 

@@ -90,6 +90,13 @@ BOX_OVERLAYS = (
     "slimfull",
     "upcomingmatches",
 )
+DEFAULT_SOUNDBOARD_SOUNDS = {
+    f"test-sound-{index:02}": {
+        "label": f"Test Sound {index:02}",
+        "file": f"test-sound-{index:02}.wav",
+    }
+    for index in range(1, 11)
+}
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "basho_id": "202609",
@@ -107,6 +114,21 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "pre_match_salaried_seconds": 30,
         "pre_match_unsalaried_seconds": 20,
         "pre_match_pinned": False,
+    },
+    "soundboard": {
+        "sounds": copy.deepcopy(DEFAULT_SOUNDBOARD_SOUNDS),
+        "triggers": {
+            "enabled": False,
+            "watched_wrestlers": [],
+            "watched_wrestlers_sound": None,
+            "specific_wrestlers": {},
+            "rising_star": {
+                "sound": None,
+                "win_rate": 0.65,
+                "min_matches": 30,
+                "max_matches": 100,
+            },
+        },
     },
     "ocr": {
         "enabled": True,
@@ -475,6 +497,186 @@ def validate_settings(raw: Any) -> dict[str, Any]:
         server["watch_interval_seconds"], "server.watch_interval_seconds"
     )
     settings["server"] = server
+
+    soundboard = settings.get("soundboard")
+    if not isinstance(soundboard, dict):
+        raise SettingsError("soundboard must be a YAML mapping")
+    unknown_soundboard_keys = set(soundboard) - {"sounds", "triggers"}
+    if unknown_soundboard_keys:
+        raise SettingsError(
+            f"Unknown soundboard setting: {sorted(unknown_soundboard_keys)[0]}"
+        )
+    sounds = soundboard.get("sounds", {})
+    if not isinstance(sounds, dict):
+        raise SettingsError("soundboard.sounds must be a YAML mapping")
+    validated_sounds: dict[str, dict[str, str]] = {}
+    for sound_id, sound in sounds.items():
+        if (
+            not isinstance(sound_id, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", sound_id) is None
+        ):
+            raise SettingsError(
+                "soundboard sound IDs must be 1-64 letters, numbers, underscores, "
+                "or hyphens and start with a letter or number"
+            )
+        if not isinstance(sound, dict):
+            raise SettingsError(f"soundboard.sounds.{sound_id} must be a YAML mapping")
+        unknown_sound_keys = set(sound) - {"label", "file"}
+        if unknown_sound_keys:
+            raise SettingsError(
+                f"Unknown soundboard.sounds.{sound_id} setting: "
+                f"{sorted(unknown_sound_keys)[0]}"
+            )
+        label = sound.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 80:
+            raise SettingsError(
+                f"soundboard.sounds.{sound_id}.label must be a non-empty string "
+                "of at most 80 characters"
+            )
+        filename = sound.get("file")
+        if (
+            not isinstance(filename, str)
+            or not filename
+            or Path(filename).name != filename
+            or "/" in filename
+            or "\\" in filename
+            or Path(filename).suffix.lower() not in {".mp3", ".wav", ".ogg", ".m4a"}
+        ):
+            raise SettingsError(
+                f"soundboard.sounds.{sound_id}.file must be an audio filename "
+                "(.mp3, .wav, .ogg, or .m4a) without a path"
+            )
+        validated_sounds[sound_id] = {"label": label.strip(), "file": filename}
+    triggers = soundboard.get("triggers", {})
+    if not isinstance(triggers, dict):
+        raise SettingsError("soundboard.triggers must be a YAML mapping")
+    triggers = dict(triggers)
+    if "watched_sound" in triggers:
+        legacy_watched_sound = triggers.pop("watched_sound")
+        if legacy_watched_sound is not None:
+            triggers["watched_wrestlers_sound"] = legacy_watched_sound
+    trigger_defaults = default_settings()["soundboard"]["triggers"]
+    unknown_trigger_keys = set(triggers) - set(trigger_defaults)
+    if unknown_trigger_keys:
+        raise SettingsError(
+            f"Unknown soundboard.triggers setting: {sorted(unknown_trigger_keys)[0]}"
+        )
+    triggers = {**trigger_defaults, **triggers}
+    if not isinstance(triggers["enabled"], bool):
+        raise SettingsError("soundboard.triggers.enabled must be true or false")
+    watched_wrestlers = triggers["watched_wrestlers"]
+    if not isinstance(watched_wrestlers, list):
+        raise SettingsError("soundboard.triggers.watched_wrestlers must be a list")
+    normalized_watched: set[str] = set()
+    for wrestler in watched_wrestlers:
+        if not isinstance(wrestler, str) or not wrestler.strip() or len(wrestler) > 120:
+            raise SettingsError(
+                "soundboard.triggers.watched_wrestlers entries must be non-empty "
+                "wrestler names of at most 120 characters"
+            )
+        normalized_name = wrestler.strip().casefold()
+        if normalized_name in normalized_watched:
+            raise SettingsError(
+                "soundboard.triggers.watched_wrestlers cannot contain duplicate names"
+            )
+        normalized_watched.add(normalized_name)
+    triggers["watched_wrestlers"] = [wrestler.strip() for wrestler in watched_wrestlers]
+
+    def sound_reference(value: Any, label: str, *, optional: bool) -> str | None:
+        if value is None and optional:
+            return None
+        if not isinstance(value, str) or value not in validated_sounds:
+            raise SettingsError(f"{label} must reference a configured sound ID")
+        return value
+
+    triggers["watched_wrestlers_sound"] = sound_reference(
+        triggers["watched_wrestlers_sound"],
+        "soundboard.triggers.watched_wrestlers_sound",
+        optional=True,
+    )
+    specific_wrestlers = triggers["specific_wrestlers"]
+    if not isinstance(specific_wrestlers, dict):
+        raise SettingsError("soundboard.triggers.specific_wrestlers must be a mapping")
+    normalized_specific: dict[str, str] = {}
+    seen_specific: set[str] = set()
+    for wrestler, sound_id in specific_wrestlers.items():
+        if (
+            not isinstance(wrestler, str)
+            or not wrestler.strip()
+            or len(wrestler) > 120
+        ):
+            raise SettingsError(
+                "soundboard.triggers.specific_wrestlers keys must be non-empty "
+                "wrestler names of at most 120 characters"
+            )
+        normalized_name = wrestler.strip().casefold()
+        if normalized_name in seen_specific:
+            raise SettingsError(
+                "soundboard.triggers.specific_wrestlers cannot contain duplicate names"
+            )
+        seen_specific.add(normalized_name)
+        normalized_specific[wrestler.strip()] = sound_reference(
+            sound_id,
+            f"soundboard.triggers.specific_wrestlers.{wrestler}",
+            optional=False,
+        )
+    triggers["specific_wrestlers"] = normalized_specific
+
+    rising_star = triggers["rising_star"]
+    if not isinstance(rising_star, dict):
+        raise SettingsError("soundboard.triggers.rising_star must be a mapping")
+    rising_defaults = trigger_defaults["rising_star"]
+    unknown_rising_keys = set(rising_star) - set(rising_defaults)
+    if unknown_rising_keys:
+        raise SettingsError(
+            "Unknown soundboard.triggers.rising_star setting: "
+            f"{sorted(unknown_rising_keys)[0]}"
+        )
+    rising_star = {**rising_defaults, **rising_star}
+    rising_star["sound"] = sound_reference(
+        rising_star["sound"],
+        "soundboard.triggers.rising_star.sound",
+        optional=True,
+    )
+    win_rate = rising_star["win_rate"]
+    if (
+        isinstance(win_rate, bool)
+        or not isinstance(win_rate, (int, float))
+        or not math.isfinite(win_rate)
+        or not 0 <= win_rate <= 1
+    ):
+        raise SettingsError(
+            "soundboard.triggers.rising_star.win_rate must be from 0 through 1"
+        )
+    for setting in ("min_matches", "max_matches"):
+        value = rising_star[setting]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise SettingsError(
+                f"soundboard.triggers.rising_star.{setting} must be a non-negative integer"
+            )
+    if rising_star["max_matches"] <= rising_star["min_matches"]:
+        raise SettingsError(
+            "soundboard.triggers.rising_star.max_matches must be greater than min_matches"
+        )
+    triggers["rising_star"] = rising_star
+    if triggers["enabled"]:
+        if watched_wrestlers and triggers["watched_wrestlers_sound"] is None:
+            raise SettingsError(
+                "soundboard.triggers.watched_wrestlers_sound is required when watched "
+                "wrestlers are configured and triggers are enabled"
+            )
+        if not (
+            specific_wrestlers
+            or watched_wrestlers and triggers["watched_wrestlers_sound"]
+            or rising_star["sound"]
+        ):
+            raise SettingsError(
+                "soundboard.triggers.enabled requires at least one configured sound rule"
+            )
+    settings["soundboard"] = {
+        "sounds": validated_sounds,
+        "triggers": triggers,
+    }
 
     control = settings.get("control")
     if not isinstance(control, dict):

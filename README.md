@@ -36,6 +36,7 @@ With the app running, open one of these addresses (default port 5000, default ho
 | Page | Address | Notes |
 |---|---|---|
 | Control page | `http://127.0.0.1:5000/control` | Bout control and settings; also shows the OCR preview when OCR is enabled and the mode is Automated. |
+| Soundboard | `http://127.0.0.1:5000/soundboard` | Manual playback and automatic match-triggered sounds; keep open in OBS as a Browser Source. |
 | Scoreboard overlay | `http://127.0.0.1:5000/scoreboard` | Main scoreboard overlay; set the OBS Browser Source size to `overlay.scoreboard.width` × `overlay.scoreboard.height`. |
 | Pre-match overlay | `http://127.0.0.1:5000/prematch` | Pre-match H2H card; set the OBS Browser Source size to `overlay.prematch.width` × `overlay.prematch.height`. |
 | Pre-match overlay v2 | `http://127.0.0.1:5000/prematch/v2` | Pre-match H2H card v2; set the OBS Browser Source size to `overlay.prematchv2.width` × `overlay.prematchv2.height`. |
@@ -115,12 +116,13 @@ If OCR finds no current-day bout, it checks the immediately following day. When 
 
 In OBS, add **Browser** sources for the overlays you want to use:
 
-1. Scoreboard, always-on scoreboard overlay: `http://127.0.0.1:5000/scoreboard`. Set the Browser Source width and height to `overlay.scoreboard.width` and `overlay.scoreboard.height` in `config.yaml`.
-2. Pre-match H2H card: `http://127.0.0.1:5000/prematch`. Set its Browser Source width and height to `overlay.prematch.width` and `overlay.prematch.height`.
+1. Soundboard: `http://127.0.0.1:5000/soundboard`. Keep this Browser Source loaded for automatic sounds and use **Interact** to click sounds manually. Use only one active soundboard page to avoid duplicate playback. Enable **Control audio via OBS** if you want to manage its volume in the OBS mixer.
+2. Scoreboard, always-on scoreboard overlay: `http://127.0.0.1:5000/scoreboard`. Set the Browser Source width and height to `overlay.scoreboard.width` and `overlay.scoreboard.height` in `config.yaml`.
+3. Pre-match H2H card: `http://127.0.0.1:5000/prematch`. Set its Browser Source width and height to `overlay.prematch.width` and `overlay.prematch.height`.
    The v2 card is at `http://127.0.0.1:5000/prematch/v2` and uses `overlay.prematchv2.width` and `overlay.prematchv2.height`.
-3. Slim half-width scoreboard: `http://127.0.0.1:5000/scoreboard/slimhalf`. Defaults to 960 by 36 pixels and shows names, abbreviated ranks, current scores, and division.
-4. Slim full-width scoreboard: `http://127.0.0.1:5000/scoreboard/slimfull`. Defaults to 1920 by 36 pixels and shows current scores, head-to-head score (or “First Meeting”), division name, and bout count on the same line.
-5. Upcoming matches: `http://127.0.0.1:5000/upcomingmatches`. Defaults to 1920 by 36 pixels and shows up to six scheduled matchups after the selected bout. On the final bout of the day, it displays “Musubi-no-ichiban (last match)”.
+4. Slim half-width scoreboard: `http://127.0.0.1:5000/scoreboard/slimhalf`. Defaults to 960 by 36 pixels and shows names, abbreviated ranks, current scores, and division.
+5. Slim full-width scoreboard: `http://127.0.0.1:5000/scoreboard/slimfull`. Defaults to 1920 by 36 pixels and shows current scores, head-to-head score (or “First Meeting”), division name, and bout count on the same line.
+6. Upcoming matches: `http://127.0.0.1:5000/upcomingmatches`. Defaults to 1920 by 36 pixels and shows up to six scheduled matchups after the selected bout. On the final bout of the day, it displays “Musubi-no-ichiban (last match)”.
 
 In OBS, position each Browser Source on the scene as desired. The overlay content is rendered at the configured dimensions in fixed CSS pixels and does not scale to fit the browser viewport. To change an overlay's rendered size, edit its width and height in `config.yaml`, then use those same values for the OBS Browser Source dimensions.
 
@@ -140,6 +142,11 @@ Open `config.yaml` in a text editor and change the values you need. Keep the ind
 | `server.host`, `server.port` | Web-server address and port. Keep `server.host` set to `127.0.0.1` unless you need a custom bind address; the default is local-only. |
 | `server.allow_lan_access` | `false` by default. Set to `true` to listen on all network interfaces so another computer on your LAN can access the overlays and control page. Restart the app after changing this setting; see [Control page and addresses](#control-page-and-addresses) for security and connection details. |
 | `server.watch_interval_seconds` | How often, in seconds, the app checks `config.yaml` for edits. |
+| `soundboard.sounds` | Mapping of sound IDs to a visible `label` and an audio `file` stored in the `sounds` folder next to `config.yaml`. Supported extensions are `.mp3`, `.wav`, `.ogg`, and `.m4a`. Ten short synthesized test sounds are included as `test-sound-01` through `test-sound-10`. |
+| `soundboard.triggers.enabled` | Master switch for automatic match sounds. A sound is considered only when the selected bout changes. |
+| `soundboard.triggers.watched_wrestlers`, `soundboard.triggers.watched_wrestlers_sound` | Wrestler-name list and sound ID used when any watched wrestler appears in a new bout. Names are matched case-insensitively. |
+| `soundboard.triggers.specific_wrestlers` | Mapping of wrestler names to sound IDs; matching specific sounds are queued before watched and rising-star sounds. |
+| `soundboard.triggers.rising_star` | Sound ID and career win-rate/match-count thresholds. Defaults are strictly over 65% wins and more than 30 but fewer than 100 career matches. |
 | `control.mode` | `"manual"` or `"automated"`. Manual mode uses the Control page buttons. Automated mode lets OCR select a uniquely identified bout when either one or both names meet the confidence threshold for the configured number of consecutive reads. |
 | `control.pre_match_salaried_seconds` | How long, in seconds, the pre-match overlay appears for Makuuchi and Juryo bouts. `0` disables timed auto-show for these salaried divisions. |
 | `control.pre_match_unsalaried_seconds` | How long, in seconds, the pre-match overlay appears for Makushita and lower division bouts. `0` disables timed auto-show for these unsalaried divisions. |
@@ -175,6 +182,26 @@ Open `config.yaml` in a text editor and change the values you need. Keep the ind
 | `ocr.capture_regions.scoresheet` | Rectangle around the sumo broadcast scoreboard, in pixels relative to the selected monitor. |
 | `ocr.name_boxes.left`, `ocr.name_boxes.right` | Name rectangles in pixels relative to the top-left of `ocr.capture_regions.scoresheet`. |
 | `ocr.layout_box` | Calibrated rectangle in the wide scoreboard's banner or other text area, relative to `ocr.capture_regions.scoresheet`. OCR matching stays paused until this box is configured and readable text is detected there. |
+
+Example automatic sound configuration (the sample sound IDs are included):
+
+```yaml
+soundboard:
+  triggers:
+    enabled: true
+    watched_wrestlers:
+      - aaaaa
+    watched_wrestlers_sound: test-sound-01
+    specific_wrestlers:
+      bbbbb: test-sound-02
+    rising_star:
+      sound: test-sound-03
+      win_rate: 0.65
+      min_matches: 30
+      max_matches: 100
+```
+
+The ten included `test-sound-*.wav` files are original synthesized effects for testing. Custom audio files go in the `sounds` folder beside `config.yaml`; add their labels and filenames under `soundboard.sounds`. Triggers fire on bout changes from manual navigation or OCR, but do not fire on startup or repeated OCR reads of the same bout. All applicable sounds are queued in this order: specific wrestler, watched wrestler, then rising star. Each sound ID plays at most once per bout, even if multiple rules select it. Rising-star eligibility uses the wrestler's career record before the current bout. Keep the soundboard page open in OBS to hear automatic sounds. Changes to sound and trigger settings reload from YAML; refresh the page after editing sound entries.
 
 Each of `overlay.control`, `overlay.scoreboard`, `overlay.prematch`, `overlay.prematchv2`, `overlay.slimhalf`, `overlay.slimfull`, and `overlay.upcomingmatches` has its own `font_family` and `colors` settings. `font_family` is a CSS font-family list (for example, `"Arial, sans-serif"`). The `colors` object accepts hex colors for `text` (general text), `muted` (ranks and supporting details), `accent` (division labels and bout metadata), `current_score` (wrestlers' current records), `result` (announced bout results and errors), and `background` (background color). Scoreboard and slim scoreboard `colors` and `font_sizes` additionally accept `stable_name` for wrestlers' stable names. The slim scoreboard `colors` and `font_sizes` objects also accept `upcoming_matches` for the “On Deck” label and upcoming wrestler names. All overlay sections accept `font_sizes` in pixels for their text groups. On the Control page, smaller labels retain their proportions to the main `text` and `muted` sizes. `accent` and `current_score` have independent sizes and colors; smaller labels retain their proportions relative to the main text in that color group. For example:
 

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sumo Overlay Soundboard</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; background: #151923; color: #fff; }
+    main { width: min(760px, calc(100% - 32px)); margin: 0 auto; padding: 24px 0; }
+    h1 { margin: 0 0 8px; }
+    p { color: #d4d8de; }
+    .sound-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .sound { display: grid; gap: 8px; padding: 14px; border: 1px solid #434a56; border-radius: 8px; background: #202632; }
+    .sound-label { font-weight: 700; overflow-wrap: anywhere; }
+    .sound-file { color: #aeb6c3; font-size: 12px; overflow-wrap: anywhere; }
+    button { padding: 10px 12px; border: 0; border-radius: 6px; cursor: pointer; background: #e6b85c; color: #171717; font-size: 14px; font-weight: 700; }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    .controls { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+    .controls label { display: flex; align-items: center; gap: 8px; color: #d4d8de; }
+    input[type="range"] { width: 120px; }
+    #status { min-height: 1.5em; color: #e8bd68; }
+    #status.error { color: #ff7777; }
+    .empty { padding: 16px; border: 1px solid #434a56; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Soundboard</h1>
+    <p>Click a sound to play it. Automatic sounds play in order without overlapping.</p>
+    <p>Automatic match sounds: <strong>{{ "On" if automatic_enabled else "Off" }}</strong>. Keep one soundboard page open as an OBS Browser Source for automatic playback.</p>
+    <div class="controls">
+      <button id="stop" type="button" disabled>Stop</button>
+      <label for="volume">Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="1"></label>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    {% if sounds %}
+    <section class="sound-list" aria-label="Available sounds">
+      {% for sound in sounds %}
+      <article class="sound">
+        <span class="sound-label">{{ sound.label }}</span>
+        <span class="sound-file">{{ sound.file }}</span>
+        {% if sound.available %}
+        <button type="button" class="play" data-sound-id="{{ sound.id }}" data-label="{{ sound.label }}">
+          Play
+        </button>
+        {% else %}
+        <button type="button" disabled>File missing</button>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% else %}
+    <p class="empty">No sounds are configured yet. Add sound entries under <code>soundboard.sounds</code> in <code>config.yaml</code>, then put the audio files in the <code>sounds</code> folder next to it.</p>
+    {% endif %}
+    <audio id="player" preload="none"></audio>
+  </main>
+  <script>
+    const player = document.getElementById("player");
+    const stopButton = document.getElementById("stop");
+    const status = document.getElementById("status");
+    const automaticQueue = [];
+    let activePlaybackId = 0;
+    let activePlaybackIsAutomatic = false;
+    player.volume = Number(document.getElementById("volume").value);
+
+    function stopPlayback(clearQueue = true) {
+      activePlaybackId += 1;
+      activePlaybackIsAutomatic = false;
+      player.pause();
+      player.currentTime = 0;
+      stopButton.disabled = true;
+      if (clearQueue) automaticQueue.length = 0;
+    }
+
+    function finishPlayback(playbackId, failed) {
+      if (playbackId !== activePlaybackId) return;
+      const wasAutomatic = activePlaybackIsAutomatic;
+      activePlaybackIsAutomatic = false;
+      stopButton.disabled = true;
+      if (failed) {
+        status.textContent = "Unable to load or play this audio file. Check the file format and browser audio settings.";
+        status.classList.add("error");
+      } else {
+        status.textContent = wasAutomatic ? "Automatic sound finished." : "Playback finished.";
+      }
+      playNextAutomatic();
+    }
+
+    function startPlayback(sound, automatic) {
+      const playbackId = ++activePlaybackId;
+      activePlaybackIsAutomatic = automatic;
+      player.src = `/soundboard/audio/${encodeURIComponent(sound.soundId)}`;
+      player.load();
+      status.classList.remove("error");
+      status.textContent = automatic
+        ? `${sound.reason}: ${sound.label}…`
+        : `Playing ${sound.label}…`;
+      player.play().then(() => {
+        if (playbackId === activePlaybackId) stopButton.disabled = false;
+      }).catch(() => finishPlayback(playbackId, true));
+    }
+
+    function playNextAutomatic() {
+      if (automaticQueue.length && (player.paused || player.ended)) {
+        startPlayback(automaticQueue.shift(), true);
+      }
+    }
+
+    function enqueueAutomaticSounds(sounds) {
+      if (!Array.isArray(sounds)) return;
+      automaticQueue.push(...sounds.filter(sound =>
+        sound &&
+        typeof sound.soundId === "string" &&
+        typeof sound.label === "string" &&
+        typeof sound.reason === "string"
+      ));
+      playNextAutomatic();
+    }
+
+    function playManualSound(soundId, label) {
+      stopPlayback();
+      startPlayback({ soundId, label, reason: "" }, false);
+    }
+
+    document.getElementById("volume").addEventListener("input", event => {
+      player.volume = Number(event.currentTarget.value);
+    });
+    stopButton.addEventListener("click", () => {
+      stopPlayback();
+      status.textContent = "Playback stopped.";
+      status.classList.remove("error");
+    });
+    player.addEventListener("ended", () => finishPlayback(activePlaybackId, false));
+    player.addEventListener("error", () => finishPlayback(activePlaybackId, true));
+    document.querySelectorAll(".play").forEach(button => {
+      button.addEventListener("click", () => {
+        playManualSound(button.dataset.soundId, button.dataset.label);
+      });
+    });
+
+    if (typeof io === "function") {
+      const soundSocket = io();
+      soundSocket.on("soundboard_play", payload => {
+        enqueueAutomaticSounds(payload && payload.sounds);
+      });
+      soundSocket.on("soundboard_error", payload => {
+        status.textContent = payload.error || "Automatic sound could not be played.";
+        status.classList.add("error");
+      });
+      soundSocket.on("connect_error", error => {
+        status.textContent = `Automatic sound connection failed: ${error.message}`;
+        status.classList.add("error");
+      });
+    } else if ({{ "true" if automatic_enabled else "false" }}) {
+      status.textContent = "Automatic playback needs the Socket.IO client; check your internet connection and reload.";
+      status.classList.add("error");
+    }
+  </script>
+</body>
+</html>
