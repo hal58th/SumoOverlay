@@ -79,6 +79,7 @@ function Build-Release {
     Copy-Item -LiteralPath "LICENSE", "ocr_guide_layout_check.png" `
         -Destination $ReleaseDirectory
     Copy-Item -LiteralPath "custom_templates" -Destination $ReleaseDirectory -Recurse
+    Copy-Item -LiteralPath "sounds" -Destination $ReleaseDirectory -Recurse
 
     Copy-Item -LiteralPath "README.md" `
         -Destination (Join-Path $ReleaseDirectory "README.md")

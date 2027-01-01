@@ -17,6 +17,7 @@ from config import (
     validate_settings,
 )
 from sumo_data import DIVISION_ORDER, Bout, BoutRecord, BoutSide, SumoApiError
+from soundboard_rules import select_automatic_sounds
 
 
 @pytest.fixture(autouse=True)
@@ -862,6 +863,238 @@ def test_template_settings_accept_only_plain_html_filenames(tmp_path):
             config_path=settings_path,
             watch_config=False,
         )
+
+
+def test_soundboard_uses_configured_labels_and_serves_sound_files(tmp_path):
+    settings = default_settings()
+    settings["soundboard"]["sounds"] = {
+        "crowd-cheer": {"label": "Crowd Cheer", "file": "cheer.mp3"}
+    }
+    settings_path = tmp_path / "config.yaml"
+    write_config(settings_path, settings)
+    sound_directory = tmp_path / "sounds"
+    sound_directory.mkdir()
+    sound_file = sound_directory / "cheer.mp3"
+    sound_file.write_bytes(b"test audio")
+    app = create_app(
+        schedule=FakeSchedule([make_bout(1, 10, 11)]),
+        config_path=settings_path,
+        test_config={"TESTING": True},
+        watch_config=False,
+    )
+    client = app.test_client()
+
+    page = client.get("/soundboard")
+    audio = client.get("/soundboard/audio/crowd-cheer")
+    missing_sound = client.get("/soundboard/audio/not-configured")
+
+    assert page.status_code == 200
+    assert b"Crowd Cheer" in page.data
+    assert b'data-sound-id="crowd-cheer"' in page.data
+    assert audio.status_code == 200
+    assert audio.data == b"test audio"
+    assert audio.mimetype == "audio/mpeg"
+    assert missing_sound.status_code == 404
+
+
+def test_soundboard_disables_buttons_for_missing_audio_files(tmp_path):
+    settings = default_settings()
+    settings["soundboard"]["sounds"] = {
+        "missing": {"label": "Missing Sound", "file": "missing.wav"}
+    }
+    settings_path = tmp_path / "config.yaml"
+    write_config(settings_path, settings)
+    app = create_app(
+        schedule=FakeSchedule([make_bout(1, 10, 11)]),
+        config_path=settings_path,
+        test_config={"TESTING": True},
+        watch_config=False,
+    )
+
+    page = app.test_client().get("/soundboard")
+
+    assert page.status_code == 200
+    assert b"Missing Sound" in page.data
+    assert b"File missing" in page.data
+    assert b'class="play"' not in page.data
+
+
+@pytest.mark.parametrize(
+    ("sound_id", "sound", "error"),
+    [
+        ("../outside", {"label": "Unsafe", "file": "sound.mp3"}, "sound IDs"),
+        ("safe", {"label": "Unsafe", "file": "../outside.mp3"}, "without a path"),
+        ("safe", {"label": "Unsupported", "file": "sound.exe"}, "audio filename"),
+    ],
+)
+def test_soundboard_settings_reject_unsafe_or_unsupported_entries(
+    sound_id, sound, error
+):
+    settings = default_settings()
+    settings["soundboard"]["sounds"] = {sound_id: sound}
+
+    with pytest.raises(SettingsError, match=error):
+        validate_settings(settings)
+
+
+def test_automatic_sound_rules_prioritize_specific_watched_and_rising_star_matches():
+    triggers = default_settings()["soundboard"]["triggers"]
+    triggers["enabled"] = True
+    triggers["watched_wrestlers"] = ["SHODAI"]
+    triggers["watched_sound"] = "test-sound-01"
+    triggers["specific_wrestlers"] = {"Shodai": "test-sound-02"}
+    triggers["rising_star"]["sound"] = "test-sound-03"
+    state = {
+        "east": {"name": "shodai"},
+        "west": {"name": "Rising Rikishi"},
+        "wrestlerProfiles": {
+            "east": {"lifetime": {"wins": 0, "matches": 0}},
+            "west": {"lifetime": {"wins": 21, "matches": 31}},
+        },
+    }
+
+    assert select_automatic_sounds(state, triggers) == [
+        ("test-sound-02", "Specific wrestler: shodai"),
+        ("test-sound-01", "Watched wrestler: shodai"),
+        ("test-sound-03", "Rising star: Rising Rikishi"),
+    ]
+
+    triggers["specific_wrestlers"] = {}
+    assert select_automatic_sounds(state, triggers) == [
+        ("test-sound-01", "Watched wrestler: shodai"),
+        ("test-sound-03", "Rising star: Rising Rikishi"),
+    ]
+
+    triggers["watched_wrestlers"] = []
+    assert select_automatic_sounds(state, triggers) == [
+        ("test-sound-03", "Rising star: Rising Rikishi")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("wins", "matches"),
+    [(20, 30), (65, 100), (26, 40)],
+)
+def test_rising_star_rule_uses_strict_win_rate_and_match_count_thresholds(
+    wins, matches
+):
+    triggers = default_settings()["soundboard"]["triggers"]
+    triggers["enabled"] = True
+    triggers["rising_star"]["sound"] = "test-sound-01"
+    state = {
+        "east": {"name": "Test Wrestler"},
+        "west": {"name": "Other Wrestler"},
+        "wrestlerProfiles": {
+            "east": {"lifetime": {"wins": wins, "matches": matches}},
+            "west": {"lifetime": {"wins": 0, "matches": 0}},
+        },
+    }
+
+    assert select_automatic_sounds(state, triggers) == []
+
+
+def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
+    settings = default_settings()
+    settings["soundboard"]["triggers"]["enabled"] = True
+    settings["soundboard"]["triggers"]["watched_wrestlers"] = ["Shodai"]
+    settings["soundboard"]["triggers"]["watched_sound"] = "test-sound-01"
+    settings["soundboard"]["triggers"]["specific_wrestlers"] = {
+        "Shodai": "test-sound-03"
+    }
+    settings["soundboard"]["triggers"]["rising_star"]["sound"] = "test-sound-02"
+    settings_path = tmp_path / "config.yaml"
+    write_config(settings_path, settings)
+    sound_directory = tmp_path / "sounds"
+    sound_directory.mkdir()
+    for index in range(1, 4):
+        (sound_directory / f"test-sound-{index:02}.wav").write_bytes(b"test audio")
+
+    class ProfileSchedule(FakeSchedule):
+        def wrestler_profiles(self, bout):
+            return {
+                "east": {"lifetime": {"wins": 21, "losses": 10, "matches": 31}},
+                "west": {"lifetime": {"wins": 0, "losses": 0, "matches": 0}},
+            }
+
+    schedule = ProfileSchedule(
+        [
+            make_bout(1, 10, 11),
+            Bout(
+                2,
+                BoutSide(12, "Shodai", "Maegashira 1 East", BoutRecord(1, 0)),
+                BoutSide(13, "Other Wrestler", "Maegashira 1 West", BoutRecord(0, 1)),
+            ),
+        ]
+    )
+    app = create_app(
+        schedule=schedule,
+        config_path=settings_path,
+        test_config={"TESTING": True},
+        watch_config=False,
+    )
+    client = app.test_client()
+    socket_client = app.extensions["socketio"].test_client(app)
+    socket_client.get_received()
+
+    response = client.post("/api/control/next")
+    events = socket_client.get_received()
+
+    assert response.status_code == 200
+    sound_events = [event for event in events if event["name"] == "soundboard_play"]
+    assert len(sound_events) == 1
+    assert sound_events[0]["args"][0] == {
+        "sounds": [
+            {
+                "soundId": "test-sound-03",
+                "label": "Test Sound 03",
+                "reason": "Specific wrestler: Shodai",
+            },
+            {
+                "soundId": "test-sound-01",
+                "label": "Test Sound 01",
+                "reason": "Watched wrestler: Shodai",
+            },
+            {
+                "soundId": "test-sound-02",
+                "label": "Test Sound 02",
+                "reason": "Rising star: Shodai",
+            },
+        ]
+    }
+    client.post("/api/control/next")
+    assert not any(
+        event["name"] == "soundboard_play"
+        for event in socket_client.get_received()
+    )
+    socket_client.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("trigger_update", "error"),
+    [
+        ({"watched_sound": "not-configured"}, "configured sound ID"),
+        (
+            {"rising_star": {"win_rate": 1.1}},
+            "win_rate must be from 0 through 1",
+        ),
+        (
+            {"rising_star": {"min_matches": 100, "max_matches": 100}},
+            "max_matches must be greater",
+        ),
+        (
+            {"enabled": True},
+            "requires at least one configured sound rule",
+        ),
+    ],
+)
+def test_automatic_sound_settings_validate_sound_references_and_thresholds(
+    trigger_update, error
+):
+    settings = default_settings()
+    settings["soundboard"]["triggers"].update(trigger_update)
+
+    with pytest.raises(SettingsError, match=error):
+        validate_settings(settings)
 
 
 def test_head_to_head_is_served_by_the_pre_match_state_route():

@@ -24,7 +24,14 @@ test = ["pytest>=8,<9"]
 testpaths = ["tests"]
 
 [tool.setuptools]
-py-modules = ["app", "bout_state", "config", "ocr_scanner", "sumo_data"]
+py-modules = [
+    "app",
+    "bout_state",
+    "config",
+    "ocr_scanner",
+    "soundboard_rules",
+    "sumo_data",
+]
 packages = ["templates", "static"]
 
 [tool.setuptools.package-data]
