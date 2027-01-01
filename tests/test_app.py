@@ -975,9 +975,11 @@ def test_automatic_sound_rules_prioritize_specific_watched_and_rising_star_match
     triggers["watched_wrestlers_sound"] = "test-sound-01"
     triggers["specific_wrestlers"] = {"Shodai": "test-sound-02"}
     triggers["rising_star"]["sound"] = "test-sound-03"
+    triggers["yusho_contender"]["sound"] = "test-sound-04"
     state = {
-        "east": {"name": "shodai"},
-        "west": {"name": "Rising Rikishi"},
+        "east": {"name": "shodai", "rikishiId": 11},
+        "west": {"name": "Rising Rikishi", "rikishiId": 22},
+        "yushoContenderIds": [22],
         "wrestlerProfiles": {
             "east": {"lifetime": {"wins": 0, "matches": 0}},
             "west": {"lifetime": {"wins": 21, "matches": 31}},
@@ -988,17 +990,26 @@ def test_automatic_sound_rules_prioritize_specific_watched_and_rising_star_match
         ("test-sound-02", "Specific wrestler: shodai"),
         ("test-sound-01", "Watched wrestler: shodai"),
         ("test-sound-03", "Rising star: Rising Rikishi"),
+        ("test-sound-04", "Yusho contender: Rising Rikishi"),
     ]
 
     triggers["specific_wrestlers"] = {}
     assert select_automatic_sounds(state, triggers) == [
         ("test-sound-01", "Watched wrestler: shodai"),
         ("test-sound-03", "Rising star: Rising Rikishi"),
+        ("test-sound-04", "Yusho contender: Rising Rikishi"),
     ]
 
     triggers["watched_wrestlers"] = []
     assert select_automatic_sounds(state, triggers) == [
-        ("test-sound-03", "Rising star: Rising Rikishi")
+        ("test-sound-03", "Rising star: Rising Rikishi"),
+        ("test-sound-04", "Yusho contender: Rising Rikishi"),
+    ]
+
+    triggers["rising_star"]["sound"] = None
+    del state["wrestlerProfiles"]
+    assert select_automatic_sounds(state, triggers) == [
+        ("test-sound-04", "Yusho contender: Rising Rikishi")
     ]
 
 
@@ -1033,11 +1044,12 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
         "Shodai": "test-sound-03"
     }
     settings["soundboard"]["triggers"]["rising_star"]["sound"] = "test-sound-02"
+    settings["soundboard"]["triggers"]["yusho_contender"]["sound"] = "test-sound-04"
     settings_path = tmp_path / "config.yaml"
     write_config(settings_path, settings)
     sound_directory = tmp_path / "sounds"
     sound_directory.mkdir()
-    for index in range(1, 4):
+    for index in range(1, 5):
         (sound_directory / f"test-sound-{index:02}.wav").write_bytes(b"test audio")
 
     class ProfileSchedule(FakeSchedule):
@@ -1046,6 +1058,9 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
                 "east": {"lifetime": {"wins": 21, "losses": 10, "matches": 31}},
                 "west": {"lifetime": {"wins": 0, "losses": 0, "matches": 0}},
             }
+
+        def yusho_contender_ids(self, bout):
+            return {12}
 
     schedule = ProfileSchedule(
         [
@@ -1090,6 +1105,11 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
                 "label": "Test Sound 02",
                 "reason": "Rising star: Shodai",
             },
+            {
+                "soundId": "test-sound-04",
+                "label": "Test Sound 04",
+                "reason": "Yusho contender: Shodai",
+            },
         ]
     }
     client.post("/api/control/next")
@@ -1111,6 +1131,10 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
         (
             {"rising_star": {"min_matches": 100, "max_matches": 100}},
             "max_matches must be greater",
+        ),
+        (
+            {"yusho_contender": {"sound": "not-configured"}},
+            "configured sound ID",
         ),
         (
             {"enabled": True},

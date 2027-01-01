@@ -131,6 +131,89 @@ def test_tournament_match_history_is_empty_on_day_one():
     }
 
 
+def test_yusho_contenders_include_leaders_tied_after_day_nine():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            if day < 10:
+                id_1_wins = day <= 8
+                return [
+                    {
+                        **match(1, 1, 2, winner_id=1 if id_1_wins else 2),
+                        "division": division,
+                    },
+                    {**match(2, 3, 4, winner_id=3), "division": division},
+                ]
+            return [
+                {**match(1, 1, 5, winner_id=1), "division": division},
+                {**match(2, 3, 6, winner_id=0), "division": division},
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 10)
+
+    assert schedule.yusho_contender_ids(schedule.bouts[1]) == {3}
+
+
+def test_yusho_contenders_exclude_wrestlers_below_the_current_leaders():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            if day < 10:
+                id_1_wins = day <= 8
+                return [
+                    {
+                        **match(1, 1, 2, winner_id=1 if id_1_wins else 2),
+                        "division": division,
+                    },
+                    {**match(2, 3, 4, winner_id=3), "division": division},
+                ]
+            return [
+                {**match(1, 1, 5, winner_id=1), "division": division},
+                {**match(2, 3, 6, winner_id=3), "division": division},
+                {**match(3, 2, 4, winner_id=0), "division": division},
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 10)
+
+    assert schedule.yusho_contender_ids(schedule.bouts[2]) == set()
+
+
+def test_yusho_contenders_are_not_reported_before_day_ten_or_for_other_divisions():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            return [
+                {
+                    **match(1, 1, 2, winner_id=1),
+                    "division": division,
+                }
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 9)
+
+    assert schedule.yusho_contender_ids(schedule.bouts[0]) == set()
+    non_top_division_bout = type(schedule.bouts[0])(
+        match_no=1,
+        east=schedule.bouts[0].east,
+        west=schedule.bouts[0].west,
+        division="Juryo",
+    )
+    assert schedule.yusho_contender_ids(non_top_division_bout) == set()
+
+
+def test_yusho_contenders_require_resolved_results_before_the_current_bout():
+    class FakeClient:
+        def fetch_torikumi(self, basho_id, division, day):
+            if day < 10:
+                winner_id = None if day == 9 else 1
+                return [{**match(1, 1, 2, winner_id=winner_id), "division": division}]
+            return [
+                {**match(1, 1, 3, winner_id=1), "division": division},
+                {**match(2, 1, 4, winner_id=0), "division": division},
+            ]
+
+    schedule = BashoSchedule(FakeClient(), "202505", "Makuuchi", 10)
+
+    assert schedule.yusho_contender_ids(schedule.bouts[1]) == set()
+
+
 def test_selected_division_schedule_loads_and_caches_the_next_division():
     class FakeClient:
         def __init__(self):
