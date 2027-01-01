@@ -133,7 +133,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ocr": {
         "enabled": True,
         "monitor": 1,
-        "interval_seconds": 1,
+        "interval_seconds": 0.1,
         "stable_readings": 2,
         "minimum_confidence": 0.25,
         "capture_regions": {
