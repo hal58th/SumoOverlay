@@ -409,6 +409,8 @@ class BashoSchedule:
             for current_day in range(1, day)
         ]
         self._current_day = self._fetch_day(day)
+        self._division_day_cache: dict[str, list[dict[str, Any]]] = {}
+        self._division_day_cache_lock = Lock()
         self._bouts = build_bouts(self._prior_days, self._current_day)
         if not self._bouts:
             raise SumoApiError(
@@ -478,6 +480,117 @@ class BashoSchedule:
     @property
     def bouts(self) -> list[Bout]:
         return self._bouts
+
+    def tournament_match_history(self, bout: Bout) -> dict[str, list[dict[str, str]]]:
+        """Return each participant's completed basho matches before this bout."""
+        target = (
+            self.basho_id,
+            self.day,
+            DIVISION_ORDER.index(bout.division),
+            bout.match_no,
+        )
+        participants = {
+            "east": bout.east.rikishi_id,
+            "west": bout.west.rikishi_id,
+        }
+        histories: dict[str, list[tuple[tuple[str, int, int, int], dict[str, str]]]] = {
+            "east": [],
+            "west": [],
+        }
+        for day_matches in (*self._prior_days, self._current_day):
+            for match in day_matches:
+                match_key = _match_order_key(match, "tournament match history")
+                if match_key >= target:
+                    continue
+                east_id = _required_int(match.get("eastId"), "tournament match east ID")
+                west_id = _required_int(match.get("westId"), "tournament match west ID")
+                winner_id = match.get("winnerId")
+                if winner_id is None or winner_id == 0:
+                    continue
+                winner_id = _required_int(winner_id, "tournament match winner ID")
+                if winner_id not in (east_id, west_id):
+                    raise SumoApiError(
+                        "sumo-api.com tournament match winner is not a bout participant"
+                    )
+
+                for side, rikishi_id in participants.items():
+                    if rikishi_id not in (east_id, west_id):
+                        continue
+                    opponent_side = "west" if rikishi_id == east_id else "east"
+                    opponent_name = _required_text(
+                        match.get(f"{opponent_side}Shikona"),
+                        "tournament match opponent English shikona",
+                    )
+                    histories[side].append(
+                        (
+                            match_key,
+                            {
+                                "opponent": opponent_name,
+                                "result": "win" if winner_id == rikishi_id else "loss",
+                            },
+                        )
+                    )
+
+        return {
+            side: [
+                entry
+                for _, entry in sorted(matches, key=lambda item: item[0], reverse=True)[:14]
+            ]
+            for side, matches in histories.items()
+        }
+
+    def division_upcoming_matches(self, bout: Bout) -> dict[str, Any]:
+        """Return at most 21 bouts in this division, or the next available one."""
+        division_index = DIVISION_ORDER.index(bout.division)
+        same_division = [
+            match
+            for match in self._current_day
+            if match.get("division") == bout.division
+            and _required_int(match.get("matchNo"), "match number") > bout.match_no
+        ]
+        if same_division:
+            target_division = bout.division
+            matches = same_division
+        elif len(self._divisions) > 1:
+            following = [
+                match
+                for match in self._current_day
+                if match.get("division") in DIVISION_ORDER
+                and DIVISION_ORDER.index(match["division"]) > division_index
+            ]
+            if not following:
+                return {"division": None, "matches": []}
+            target_division = min(
+                (match["division"] for match in following),
+                key=DIVISION_ORDER.index,
+            )
+            matches = [
+                match for match in following if match["division"] == target_division
+            ]
+        elif division_index + 1 < len(DIVISION_ORDER):
+            target_division = DIVISION_ORDER[division_index + 1]
+            with self._division_day_cache_lock:
+                if target_division not in self._division_day_cache:
+                    fetched = self.client.fetch_torikumi(
+                        self.basho_id, target_division, self.day
+                    )
+                    for match in fetched:
+                        match["division"] = target_division
+                    self._division_day_cache[target_division] = fetched
+                matches = self._division_day_cache[target_division]
+        else:
+            return {"division": None, "matches": []}
+
+        return {
+            "division": target_division,
+            "matches": [
+                {
+                    "east": _required_text(match.get("eastShikona"), "east English shikona"),
+                    "west": _required_text(match.get("westShikona"), "west English shikona"),
+                }
+                for match in matches[:21]
+            ],
+        }
 
     def refresh(self) -> list[Bout]:
         current_day = self._fetch_day(self.day)

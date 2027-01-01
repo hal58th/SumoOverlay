@@ -89,6 +89,8 @@ BOX_OVERLAYS = (
     "slimhalf",
     "slimfull",
     "upcomingmatches",
+    "matchhistory",
+    "divisionupcoming",
 )
 DEFAULT_SOUNDBOARD_SOUNDS = {
     f"test-sound-{index:02}": {
@@ -267,6 +269,34 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                 "background": "#10141c",
             },
         },
+        "matchhistory": {
+            "width": 960,
+            "height": 900,
+            "opacity": 0.9,
+            "text_opacity": 1,
+            "font_sizes": copy.deepcopy(DEFAULT_SLIM_FONT_SIZES),
+            "border": copy.deepcopy(DEFAULT_SCOREBOARD_BORDER),
+            **copy.deepcopy(DEFAULT_OVERLAY_STYLE),
+            "colors": {
+                **copy.deepcopy(DEFAULT_OVERLAY_STYLE["colors"]),
+                "current_score": "#e8bd68",
+                "background": "#10141c",
+            },
+        },
+        "divisionupcoming": {
+            "width": 1920,
+            "height": 900,
+            "opacity": 0.9,
+            "text_opacity": 1,
+            "font_sizes": copy.deepcopy(DEFAULT_SLIM_FONT_SIZES),
+            "border": copy.deepcopy(DEFAULT_SCOREBOARD_BORDER),
+            **copy.deepcopy(DEFAULT_OVERLAY_STYLE),
+            "colors": {
+                **copy.deepcopy(DEFAULT_OVERLAY_STYLE["colors"]),
+                "current_score": "#e8bd68",
+                "background": "#10141c",
+            },
+        },
     },
     "templates": {
         "scoreboard": "scoreboard_overlay.html",
@@ -274,6 +304,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "slimhalf": "slim_scoreboard_overlay.html",
         "slimfull": "slim_scoreboard_overlay.html",
         "upcomingmatches": "upcoming_matches_overlay.html",
+        "matchhistory": "match_history_overlay.html",
+        "divisionupcoming": "division_upcoming_overlay.html",
     },
 }
 
@@ -856,6 +888,8 @@ def validate_settings(raw: Any) -> dict[str, Any]:
         "slimhalf": DEFAULT_SLIMHALF_FONT_SIZES,
         "slimfull": DEFAULT_SLIMFULL_FONT_SIZES,
         "upcomingmatches": DEFAULT_SLIM_FONT_SIZES,
+        "matchhistory": DEFAULT_SLIM_FONT_SIZES,
+        "divisionupcoming": DEFAULT_SLIM_FONT_SIZES,
     }
     for key, defaults in font_size_defaults.items():
         overlay[key]["font_sizes"] = _validate_overlay_font_sizes(

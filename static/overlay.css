@@ -213,6 +213,113 @@ body {
   flex-shrink: 0;
 }
 
+.match-history-overlay,
+.division-upcoming-overlay {
+  top: 0;
+  left: 0;
+  padding: 18px 24px;
+  border-width: var(--overlay-border-width, 0px);
+  border-style: var(--overlay-border-style, none);
+  border-color: var(--overlay-border-color, rgb(255 255 255 / 22%));
+  background: color-mix(
+    in srgb,
+    var(--overlay-background-color) calc(var(--overlay-opacity, 1) * 100%),
+    transparent
+  );
+  font-family: var(--overlay-font-family);
+}
+
+.match-history-overlay {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.match-history-side,
+.division-upcoming-overlay > * {
+  opacity: var(--overlay-text-opacity, 1);
+}
+
+.match-history-side {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.match-history-side h2,
+.division-upcoming-overlay h1 {
+  margin: 0 0 12px;
+  color: var(--overlay-accent-color);
+  font-size: calc(var(--overlay-text-font-size) * 1.15);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.match-history-side ol,
+.division-upcoming-overlay ol {
+  display: grid;
+  grid-auto-rows: minmax(0, auto);
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.match-history-side ol {
+  font-size: var(--overlay-text-font-size);
+}
+
+.match-history-side li {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  line-height: 1.25;
+}
+
+.match-history-result {
+  flex: 0 0 3.2em;
+  font-size: var(--overlay-muted-font-size);
+  font-weight: 700;
+}
+
+.match-history-result.win {
+  color: var(--overlay-accent-color);
+}
+
+.match-history-result.loss {
+  color: var(--overlay-result-color);
+}
+
+.match-history-opponent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.match-history-empty,
+.division-upcoming-empty {
+  color: var(--overlay-muted-color);
+}
+
+.division-upcoming-overlay {
+  overflow-y: auto;
+}
+
+.division-upcoming-overlay ol {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 24px;
+  font-size: var(--overlay-text-font-size);
+}
+
+.division-upcoming-overlay li {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 #upcoming-matchups.no-transition {
   transition: none;
 }

@@ -139,6 +139,29 @@ def test_upcoming_matches_state_tracks_the_configured_number_of_bouts():
     assert response.json["isLastMatchOfDay"] is True
 
 
+def test_division_upcoming_state_stays_in_division_and_caps_at_21():
+    def bout(index, division):
+        created = make_bout(index, index * 2, index * 2 + 1)
+        return Bout(created.match_no, created.east, created.west, division)
+
+    schedule = FakeSchedule(
+        [bout(1, "Juryo"), bout(2, "Juryo")]
+        + [bout(index, "Makuuchi") for index in range(3, 28)]
+    )
+    app = create_app(schedule=schedule, test_config={"TESTING": True}, watch_config=False)
+    controller = app.extensions["bout_controller"]
+
+    state = controller.state()
+    assert state["upcomingDivision"] == "Juryo"
+    assert len(state["upcomingDivisionMatches"]) == 1
+
+    controller.move(1)
+    state = controller.state()
+    assert state["upcomingDivision"] == "Makuuchi"
+    assert len(state["upcomingDivisionMatches"]) == 21
+    assert state["upcomingDivisionMatches"][0]["east"] == "East 6"
+
+
 def test_upcoming_match_count_is_configurable_in_settings(tmp_path):
     settings = default_settings()
     settings["overlay"]["upcomingmatches"]["match_count"] = 3
@@ -449,6 +472,10 @@ def test_pages_and_kanji_lookup_are_available():
     assert slimfull_overlay.status_code == 200
     upcoming_overlay = client.get("/upcomingmatches")
     assert upcoming_overlay.status_code == 200
+    match_history_overlay = client.get("/matchhistory")
+    division_upcoming_overlay = client.get("/divisionupcoming")
+    assert match_history_overlay.status_code == 200
+    assert division_upcoming_overlay.status_code == 200
     assert client.get("/main-overlay").status_code == 404
     assert client.get("/scoreboard-overlay").status_code == 404
     assert 'Makuuchi: 1' in scoreboard_overlay.text
@@ -556,6 +583,10 @@ def test_pages_and_kanji_lookup_are_available():
     assert "state.upcomingMatches.slice(0, style.match_count)" in upcoming_overlay.text
     assert '"Musubi-no-ichiban (last match)"' in upcoming_overlay.text
     assert 'state.settings.overlay.upcomingmatches' in upcoming_overlay.text
+    assert "state.settings.overlay.matchhistory" in match_history_overlay.text
+    assert "state.settings.overlay.divisionupcoming" in division_upcoming_overlay.text
+    assert "state.tournamentMatchHistory" in match_history_overlay.text
+    assert "state.upcomingDivisionMatches.slice(0, 21)" in division_upcoming_overlay.text
     assert 'class="upcoming-label">On Deck:</span>' in upcoming_overlay.text
     assert 'class="upcoming-matchups-track"' in upcoming_overlay.text
     assert "state.index > previousBoutIndex" in upcoming_overlay.text

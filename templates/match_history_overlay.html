@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Previous Basho Matches</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='overlay.css', v=20) }}">
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <main id="match-history-overlay" class="configured-box match-history-overlay" hidden aria-live="polite">
+    <section class="match-history-side">
+      <h2 id="east-name"></h2>
+      <ol id="east-history"></ol>
+    </section>
+    <section class="match-history-side">
+      <h2 id="west-name"></h2>
+      <ol id="west-history"></ol>
+    </section>
+  </main>
+  <script>
+    const overlay = document.getElementById("match-history-overlay");
+    function renderHistoryList(side, history) {
+      const list = document.getElementById(`${side}-history`);
+      list.replaceChildren();
+      if (!Array.isArray(history) || history.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "match-history-empty";
+        empty.textContent = "No previous matches";
+        list.append(empty);
+        return;
+      }
+      for (const match of history) {
+        const item = document.createElement("li");
+        const result = document.createElement("span");
+        result.className = `match-history-result ${match.result}`;
+        result.textContent = match.result === "win" ? "WIN" : "LOSS";
+        const opponent = document.createElement("span");
+        opponent.className = "match-history-opponent";
+        opponent.textContent = match.opponent;
+        item.append(result, opponent);
+        list.append(item);
+      }
+    }
+
+    function render(state) {
+      if (!state.settings || !state.settings.overlay) return;
+      const style = state.settings.overlay.matchhistory;
+      const root = document.documentElement;
+      root.style.setProperty("--overlay-font-family", style.font_family);
+      root.style.setProperty("--overlay-text-color", style.colors.text);
+      root.style.setProperty("--overlay-muted-color", style.colors.muted);
+      root.style.setProperty("--overlay-accent-color", style.colors.accent);
+      root.style.setProperty("--overlay-result-color", style.colors.result);
+      root.style.setProperty("--overlay-background-color", style.colors.background);
+      root.style.setProperty("--overlay-text-font-size", `${style.font_sizes.text}px`);
+      root.style.setProperty("--overlay-muted-font-size", `${style.font_sizes.muted}px`);
+      overlay.style.width = `${style.width}px`;
+      overlay.style.height = `${style.height}px`;
+      overlay.style.setProperty("--overlay-opacity", String(style.opacity));
+      overlay.style.setProperty("--overlay-text-opacity", String(style.text_opacity));
+      overlay.style.borderWidth = `${style.border.width}px`;
+      overlay.style.borderStyle = style.border.width > 0 ? "solid" : "none";
+      overlay.style.borderColor = style.border.color;
+      document.getElementById("east-name").textContent = state.east.name;
+      document.getElementById("west-name").textContent = state.west.name;
+      const history = state.tournamentMatchHistory || {};
+      renderHistoryList("east", history.east);
+      renderHistoryList("west", history.west);
+      overlay.hidden = false;
+    }
+
+    function handleResponse(response) {
+      if (!response.ok) throw new Error("Unable to load previous matches");
+      return response.json();
+    }
+
+    fetch("/api/state").then(handleResponse).then(render).catch(error => console.error(error));
+    if (typeof io === "function") {
+      const socket = io();
+      socket.on("bout_update", render);
+      socket.on("connect_error", error => console.error("Overlay connection failed:", error));
+    } else {
+      window.setInterval(() => {
+        fetch("/api/state").then(handleResponse).then(render).catch(error => console.error(error));
+      }, 1000);
+    }
+  </script>
+</body>
+</html>
