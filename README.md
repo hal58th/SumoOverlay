@@ -27,7 +27,7 @@ Settings are read from `config.yaml`. The app creates the file from built-in def
 - An internet connection to fetch data from sumo-api.com.
 - OBS Studio or some other streaming software, if you want to stream the overlays.
 
-The base app uses CPU-only Python packages. OCR is optional and requires EasyOCR, PyTorch, MSS, and NumPy; a GPU is not required.
+The base app uses CPU-only Python packages. OCR is optional and requires EasyOCR, PyTorch, MSS, and NumPy; a GPU is not required. When OCR starts, EasyOCR loads its Japanese text-detection and recognition models and keeps them in memory for the app's lifetime, so OCR and its ML runtime account for most of the app's memory use.
 
 ## Control page and addresses
 
@@ -176,7 +176,7 @@ Open `config.yaml` in a text editor and change the values you need. Keep the ind
 | `templates.scoreboard`, `templates.prematch`, `templates.slimhalf`, `templates.slimfull`, `templates.upcomingmatches` | HTML filenames for the overlays. The app searches `custom_templates` first, then the built-in `templates` folder. |
 | `ocr.enabled` | Enables the OCR scanner when the app is started normally. |
 | `ocr.monitor` | Monitor number, used to select which monitor to capture from, starting at `1` for the first monitor (monitor `0` is the combined virtual desktop and is not used). |
-| `ocr.interval_seconds` | Delay between OCR scans. |
+| `ocr.interval_seconds` | Delay between OCR scans (default `0.1` seconds). Shorter intervals can increase CPU use; actual scan speed is also limited by OCR processing time. |
 | `ocr.stable_readings` | Number of consecutive matching reads required before selecting a bout. |
 | `ocr.minimum_confidence` | Minimum EasyOCR confidence from `0` through `1` for each name. |
 | `ocr.capture_regions.scoresheet` | Rectangle around the sumo broadcast scoreboard, in pixels relative to the selected monitor. |
