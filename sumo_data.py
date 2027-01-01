@@ -489,6 +489,59 @@ class BashoSchedule:
     def bouts(self) -> list[Bout]:
         return self._bouts
 
+    def yusho_contender_ids(self, bout: Bout) -> set[int]:
+        """Return top-division leaders before this bout on days 10 through 15."""
+        if self.day <= 9 or bout.division != "Makuuchi":
+            return set()
+
+        participants: set[int] = set()
+        wins: dict[int, int] = {}
+
+        def apply_result(match: dict[str, Any], *, required: bool) -> bool:
+            east_id = _required_int(match.get("eastId"), "Makuuchi east rikishi ID")
+            west_id = _required_int(match.get("westId"), "Makuuchi west rikishi ID")
+            participants.update((east_id, west_id))
+            winner_id = match.get("winnerId")
+            if winner_id is None or winner_id == 0:
+                return not required
+            winner_id = _required_int(winner_id, "Makuuchi winner ID")
+            if winner_id not in (east_id, west_id):
+                raise SumoApiError(
+                    "sumo-api.com Makuuchi winner is not a bout participant"
+                )
+            wins[winner_id] = wins.get(winner_id, 0) + 1
+            return True
+
+        for day_matches in self._prior_days:
+            for match in day_matches:
+                if match.get("division", "Makuuchi") == "Makuuchi":
+                    if not apply_result(match, required=True):
+                        return set()
+
+        current_matches = [
+            match
+            for match in self._current_day
+            if match.get("division", "Makuuchi") == "Makuuchi"
+        ]
+        for match in current_matches:
+            east_id = _required_int(match.get("eastId"), "Makuuchi east rikishi ID")
+            west_id = _required_int(match.get("westId"), "Makuuchi west rikishi ID")
+            participants.update((east_id, west_id))
+            match_no = _required_int(match.get("matchNo"), "Makuuchi match number")
+            if match_no >= bout.match_no:
+                continue
+            if not apply_result(match, required=True):
+                return set()
+
+        if not participants:
+            return set()
+        highest_score = max(wins.get(rikishi_id, 0) for rikishi_id in participants)
+        return {
+            rikishi_id
+            for rikishi_id in (bout.east.rikishi_id, bout.west.rikishi_id)
+            if wins.get(rikishi_id, 0) == highest_score
+        }
+
     def tournament_match_history(self, bout: Bout) -> dict[str, list[dict[str, str]]]:
         """Return each participant's completed basho matches before this bout."""
         target = (

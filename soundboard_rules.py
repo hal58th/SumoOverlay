@@ -50,31 +50,39 @@ def select_automatic_sounds(
     rising_star = triggers["rising_star"]
     rising_sound = rising_star["sound"]
     profiles = state.get("wrestlerProfiles")
-    if not rising_sound or not isinstance(profiles, dict):
-        return selected
-
     rising_names: list[str] = []
-    for side, name, _ in named_participants:
-        profile = profiles.get(side)
-        lifetime = profile.get("lifetime") if isinstance(profile, dict) else None
-        if not isinstance(lifetime, dict):
-            continue
-        wins = lifetime.get("wins")
-        matches = lifetime.get("matches")
-        if (
-            isinstance(wins, bool)
-            or not isinstance(wins, int)
-            or isinstance(matches, bool)
-            or not isinstance(matches, int)
-            or matches <= rising_star["min_matches"]
-            or matches >= rising_star["max_matches"]
-            or wins < 0
-            or wins > matches
-        ):
-            continue
-        if wins / matches > rising_star["win_rate"]:
-            rising_names.append(name)
+    if rising_sound and isinstance(profiles, dict):
+        for side, name, _ in named_participants:
+            profile = profiles.get(side)
+            lifetime = profile.get("lifetime") if isinstance(profile, dict) else None
+            if not isinstance(lifetime, dict):
+                continue
+            wins = lifetime.get("wins")
+            matches = lifetime.get("matches")
+            if (
+                isinstance(wins, bool)
+                or not isinstance(wins, int)
+                or isinstance(matches, bool)
+                or not isinstance(matches, int)
+                or matches <= rising_star["min_matches"]
+                or matches >= rising_star["max_matches"]
+                or wins < 0
+                or wins > matches
+            ):
+                continue
+            if wins / matches > rising_star["win_rate"]:
+                rising_names.append(name)
 
     if rising_names:
         add_sound(rising_sound, f"Rising star: {', '.join(rising_names)}")
+
+    yusho_sound = triggers["yusho_contender"]["sound"]
+    yusho_contender_ids = set(state.get("yushoContenderIds", []))
+    yusho_names = [
+        name
+        for side, name, _ in named_participants
+        if state.get(side, {}).get("rikishiId") in yusho_contender_ids
+    ]
+    if yusho_names:
+        add_sound(yusho_sound, f"Yusho contender: {', '.join(yusho_names)}")
     return selected

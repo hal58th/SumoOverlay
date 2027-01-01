@@ -130,6 +130,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                 "min_matches": 30,
                 "max_matches": 100,
             },
+            "yusho_contender": {"sound": None},
         },
     },
     "ocr": {
@@ -691,6 +692,22 @@ def validate_settings(raw: Any) -> dict[str, Any]:
             "soundboard.triggers.rising_star.max_matches must be greater than min_matches"
         )
     triggers["rising_star"] = rising_star
+    yusho_contender = triggers["yusho_contender"]
+    if not isinstance(yusho_contender, dict):
+        raise SettingsError("soundboard.triggers.yusho_contender must be a mapping")
+    unknown_yusho_keys = set(yusho_contender) - {"sound"}
+    if unknown_yusho_keys:
+        raise SettingsError(
+            "Unknown soundboard.triggers.yusho_contender setting: "
+            f"{sorted(unknown_yusho_keys)[0]}"
+        )
+    yusho_contender = {"sound": yusho_contender.get("sound")}
+    yusho_contender["sound"] = sound_reference(
+        yusho_contender["sound"],
+        "soundboard.triggers.yusho_contender.sound",
+        optional=True,
+    )
+    triggers["yusho_contender"] = yusho_contender
     if triggers["enabled"]:
         if watched_wrestlers and triggers["watched_wrestlers_sound"] is None:
             raise SettingsError(
@@ -701,6 +718,7 @@ def validate_settings(raw: Any) -> dict[str, Any]:
             specific_wrestlers
             or watched_wrestlers and triggers["watched_wrestlers_sound"]
             or rising_star["sound"]
+            or yusho_contender["sound"]
         ):
             raise SettingsError(
                 "soundboard.triggers.enabled requires at least one configured sound rule"

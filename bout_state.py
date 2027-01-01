@@ -43,6 +43,14 @@ class BoutController:
             bout = self._bouts[self._index]
             payload = bout.to_payload(self._index, len(self._bouts))
             payload["isLastMatchOfDay"] = self._index == len(self._bouts) - 1
+            yusho_contender_ids = getattr(
+                self._schedule, "yusho_contender_ids", None
+            )
+            payload["yushoContenderIds"] = (
+                sorted(yusho_contender_ids(bout))
+                if callable(yusho_contender_ids)
+                else []
+            )
             payload["upcomingMatches"] = [
                 {
                     "east": upcoming.east.name,
