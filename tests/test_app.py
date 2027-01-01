@@ -941,7 +941,7 @@ def test_automatic_sound_rules_prioritize_specific_watched_and_rising_star_match
     triggers = default_settings()["soundboard"]["triggers"]
     triggers["enabled"] = True
     triggers["watched_wrestlers"] = ["SHODAI"]
-    triggers["watched_sound"] = "test-sound-01"
+    triggers["watched_wrestlers_sound"] = "test-sound-01"
     triggers["specific_wrestlers"] = {"Shodai": "test-sound-02"}
     triggers["rising_star"]["sound"] = "test-sound-03"
     state = {
@@ -997,7 +997,7 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
     settings = default_settings()
     settings["soundboard"]["triggers"]["enabled"] = True
     settings["soundboard"]["triggers"]["watched_wrestlers"] = ["Shodai"]
-    settings["soundboard"]["triggers"]["watched_sound"] = "test-sound-01"
+    settings["soundboard"]["triggers"]["watched_wrestlers_sound"] = "test-sound-01"
     settings["soundboard"]["triggers"]["specific_wrestlers"] = {
         "Shodai": "test-sound-03"
     }
@@ -1072,7 +1072,7 @@ def test_automatic_matching_sounds_are_queued_for_a_new_bout(tmp_path):
 @pytest.mark.parametrize(
     ("trigger_update", "error"),
     [
-        ({"watched_sound": "not-configured"}, "configured sound ID"),
+        ({"watched_wrestlers_sound": "not-configured"}, "configured sound ID"),
         (
             {"rising_star": {"win_rate": 1.1}},
             "win_rate must be from 0 through 1",
@@ -1933,6 +1933,23 @@ def test_initialize_config_file_adds_missing_values_without_replacing_user_value
     assert migrated["overlay"]["scoreboard"]["height"] == base_settings["overlay"][
         "scoreboard"
     ]["height"]
+
+
+def test_initialize_config_file_renames_legacy_watched_sound_setting(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    settings = default_settings()
+    triggers = settings["soundboard"]["triggers"]
+    triggers.pop("watched_wrestlers_sound")
+    triggers["watched_sound"] = "test-sound-05"
+    write_config(config_path, settings)
+
+    initialize_config_file(config_path, logging.getLogger())
+
+    migrated = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert migrated["soundboard"]["triggers"]["watched_wrestlers_sound"] == (
+        "test-sound-05"
+    )
+    assert "watched_sound" not in migrated["soundboard"]["triggers"]
 
 
 def test_initialize_config_file_leaves_up_to_date_config_text_unchanged(tmp_path):

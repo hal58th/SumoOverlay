@@ -120,7 +120,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "triggers": {
             "enabled": False,
             "watched_wrestlers": [],
-            "watched_sound": None,
+            "watched_wrestlers_sound": None,
             "specific_wrestlers": {},
             "rising_star": {
                 "sound": None,
@@ -550,6 +550,11 @@ def validate_settings(raw: Any) -> dict[str, Any]:
     triggers = soundboard.get("triggers", {})
     if not isinstance(triggers, dict):
         raise SettingsError("soundboard.triggers must be a YAML mapping")
+    triggers = dict(triggers)
+    if "watched_sound" in triggers:
+        legacy_watched_sound = triggers.pop("watched_sound")
+        if legacy_watched_sound is not None:
+            triggers["watched_wrestlers_sound"] = legacy_watched_sound
     trigger_defaults = default_settings()["soundboard"]["triggers"]
     unknown_trigger_keys = set(triggers) - set(trigger_defaults)
     if unknown_trigger_keys:
@@ -584,9 +589,9 @@ def validate_settings(raw: Any) -> dict[str, Any]:
             raise SettingsError(f"{label} must reference a configured sound ID")
         return value
 
-    triggers["watched_sound"] = sound_reference(
-        triggers["watched_sound"],
-        "soundboard.triggers.watched_sound",
+    triggers["watched_wrestlers_sound"] = sound_reference(
+        triggers["watched_wrestlers_sound"],
+        "soundboard.triggers.watched_wrestlers_sound",
         optional=True,
     )
     specific_wrestlers = triggers["specific_wrestlers"]
@@ -655,14 +660,14 @@ def validate_settings(raw: Any) -> dict[str, Any]:
         )
     triggers["rising_star"] = rising_star
     if triggers["enabled"]:
-        if watched_wrestlers and triggers["watched_sound"] is None:
+        if watched_wrestlers and triggers["watched_wrestlers_sound"] is None:
             raise SettingsError(
-                "soundboard.triggers.watched_sound is required when watched "
+                "soundboard.triggers.watched_wrestlers_sound is required when watched "
                 "wrestlers are configured and triggers are enabled"
             )
         if not (
             specific_wrestlers
-            or watched_wrestlers and triggers["watched_sound"]
+            or watched_wrestlers and triggers["watched_wrestlers_sound"]
             or rising_star["sound"]
         ):
             raise SettingsError(

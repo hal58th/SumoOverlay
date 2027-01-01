@@ -40,7 +40,7 @@ def select_automatic_sounds(
             add_sound(sound_id, f"Specific wrestler: {name}")
 
     watched = {name.casefold() for name in triggers["watched_wrestlers"]}
-    watched_sound = triggers["watched_sound"]
+    watched_sound = triggers["watched_wrestlers_sound"]
     if watched_sound:
         for _, name, normalized_name in named_participants:
             if normalized_name in watched:

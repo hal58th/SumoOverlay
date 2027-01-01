@@ -144,7 +144,7 @@ Open `config.yaml` in a text editor and change the values you need. Keep the ind
 | `server.watch_interval_seconds` | How often, in seconds, the app checks `config.yaml` for edits. |
 | `soundboard.sounds` | Mapping of sound IDs to a visible `label` and an audio `file` stored in the `sounds` folder next to `config.yaml`. Supported extensions are `.mp3`, `.wav`, `.ogg`, and `.m4a`. Ten short synthesized test sounds are included as `test-sound-01` through `test-sound-10`. |
 | `soundboard.triggers.enabled` | Master switch for automatic match sounds. A sound is considered only when the selected bout changes. |
-| `soundboard.triggers.watched_wrestlers`, `soundboard.triggers.watched_sound` | Wrestler-name list and sound ID used when any watched wrestler appears in a new bout. Names are matched case-insensitively. |
+| `soundboard.triggers.watched_wrestlers`, `soundboard.triggers.watched_wrestlers_sound` | Wrestler-name list and sound ID used when any watched wrestler appears in a new bout. Names are matched case-insensitively. |
 | `soundboard.triggers.specific_wrestlers` | Mapping of wrestler names to sound IDs; matching specific sounds are queued before watched and rising-star sounds. |
 | `soundboard.triggers.rising_star` | Sound ID and career win-rate/match-count thresholds. Defaults are strictly over 65% wins and more than 30 but fewer than 100 career matches. |
 | `control.mode` | `"manual"` or `"automated"`. Manual mode uses the Control page buttons. Automated mode lets OCR select a uniquely identified bout when either one or both names meet the confidence threshold for the configured number of consecutive reads. |
@@ -190,11 +190,10 @@ soundboard:
   triggers:
     enabled: true
     watched_wrestlers:
-      - Kirishima
-      - Takakeisho
-    watched_sound: test-sound-01
+      - aaaaa
+    watched_wrestlers_sound: test-sound-01
     specific_wrestlers:
-      Shodai: test-sound-02
+      bbbbb: test-sound-02
     rising_star:
       sound: test-sound-03
       win_rate: 0.65
